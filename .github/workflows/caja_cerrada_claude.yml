@@ -1,0 +1,58 @@
+name: Caja Cerrada MCP para Claude (Nube Independiente)
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutos_activa:
+        description: "Minutos que permanecera encendida la ventanilla /mcp en la nube (ej. 45 o 60)"
+        required: true
+        default: "45"
+        type: string
+      modo_ejecucion:
+        description: "Modo de operacion en el servidor de GitHub"
+        required: true
+        default: "servir_con_tunel_claude"
+        type: choice
+        options:
+          - servir_con_tunel_claude
+          - solo_autoprueba_120_llamadas
+
+jobs:
+  ventanilla_mcp_claude:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    steps:
+      - name: 1. Descargar pasarela MCP del repositorio libre
+        uses: actions/checkout@v4
+
+      - name: 2. Preparar Python 3.12 aislado
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 3. Autoverificacion criptografica en RAM (120 llamadas + 6 bloqueos)
+        env:
+          OMNIKERNEL_VAULT_KEY: ${{ secrets.OMNIKERNEL_VAULT_KEY }}
+        run: python -u servidor_mcp_caja_cerrada.py --modo demo
+
+      - name: 4. Abrir Conector Remoto HTTPS /mcp para Claude
+        if: ${{ inputs.modo_ejecucion == 'servir_con_tunel_claude' }}
+        env:
+          OMNIKERNEL_VAULT_KEY: ${{ secrets.OMNIKERNEL_VAULT_KEY }}
+          OMNIKERNEL_MCP_TOKEN: ${{ secrets.OMNIKERNEL_MCP_TOKEN }}
+        run: |
+          python -u servidor_mcp_caja_cerrada.py \
+            --modo servir \
+            --host 127.0.0.1 \
+            --port 8765 \
+            --tunel-cloudflared \
+            --minutos-ventana "${{ inputs.minutos_activa }}" \
+            --ruta-acta acta_cierre_mcp_claude.json
+
+      - name: 5. Resguardar Acta Forense Merkle SHA-256 al cerrar o cancelar
+        if: always() && hashFiles('acta_cierre_mcp_claude.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: acta-forense-merkle-claude-${{ github.run_id }}
+          path: acta_cierre_mcp_claude.json
+          retention-days: 30
