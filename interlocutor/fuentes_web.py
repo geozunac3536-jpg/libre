@@ -15,6 +15,7 @@ import urllib.request
 from typing import Dict, List
 
 TOPE_BYTES = 5_000_000
+TOPE_BYTES_ZIP = 60_000_000  # solo cuando se pide un archivo dentro de un .zip publicado (p. ej. Zenodo)
 TIEMPO_LIMITE_S = 20
 AGENTE = "InterlocutorOmnikernel/1.1 (+https://github.com/geozunac3536-jpg/libre)"
 TIPOS_XLSX = ("spreadsheetml", "ms-excel")
@@ -80,18 +81,31 @@ class _ExtractorTexto(HTMLParser):
         return "\n".join(self.renglones)
 
 
-def obtener_url(url: str) -> Dict[str, object]:
-    """{'url_final', 'tipo' ('xlsx'|'texto'), 'contenido' (bytes; texto en UTF-8), 'bytes_descargados', 'content_type'}."""
+def obtener_url(url: str, miembro: str = "") -> Dict[str, object]:
+    """{'url_final', 'tipo' ('xlsx'|'texto'), 'contenido' (bytes; texto en UTF-8), 'bytes_descargados', 'content_type'}.
+    Con `miembro`, la URL debe ser un .zip y se devuelve ese archivo de adentro, byte por byte."""
     validar_url(url)
+    tope = TOPE_BYTES_ZIP if miembro else TOPE_BYTES
     abridor = urllib.request.build_opener(_RedireccionVigilada())
     req = urllib.request.Request(url, headers={"User-Agent": AGENTE})
-    with abridor.open(req, timeout=TIEMPO_LIMITE_S) as r:
-        crudo = r.read(TOPE_BYTES + 1)
+    with abridor.open(req, timeout=TIEMPO_LIMITE_S * (6 if miembro else 1)) as r:
+        crudo = r.read(tope + 1)
         ctype = (r.headers.get("Content-Type") or "").lower()
         final = r.geturl()
         juego = r.headers.get_content_charset() or "utf-8"
-    if len(crudo) > TOPE_BYTES:
-        raise ValueError(f"La fuente excede {TOPE_BYTES} bytes.")
+    if len(crudo) > tope:
+        raise ValueError(f"La fuente excede {tope} bytes.")
+    if miembro:
+        import io
+        import zipfile
+        with zipfile.ZipFile(io.BytesIO(crudo)) as z:
+            nombres = z.namelist()
+            if miembro not in nombres:
+                raise ValueError(f"El .zip no contiene «{miembro}».")
+            interno = z.read(miembro)
+        tipo = "xlsx" if miembro.lower().endswith(".xlsx") else "texto"
+        return {"url_final": f"{final}#{miembro}", "tipo": tipo, "bytes_descargados": len(crudo), "content_type": ctype,
+                "contenido": interno if tipo == "xlsx" else interno.decode("utf-8", errors="replace").encode("utf-8")}
     es_xlsx = any(t in ctype for t in TIPOS_XLSX) or urllib.parse.urlparse(final).path.lower().endswith(".xlsx")
     if es_xlsx:
         return {"url_final": final, "tipo": "xlsx", "contenido": crudo, "bytes_descargados": len(crudo), "content_type": ctype}

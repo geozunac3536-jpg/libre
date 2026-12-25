@@ -726,8 +726,10 @@ class MotorCajaCerrada:
                 ficha = it.agregar_a_memoria(nombre or "archivo.xlsx", "xlsx", crudo, "xlsx")
             elif accion == "agregar_url":
                 from interlocutor.fuentes_web import obtener_url
-                r = obtener_url(str(data.get("url", "")))
-                ficha = it.agregar_a_memoria(nombre or r["url_final"], "xlsx" if r["tipo"] == "xlsx" else "url", r["contenido"], r["url_final"])
+                miembro = str(data.get("miembro", "") or "").strip()
+                r = obtener_url(str(data.get("url", "")), miembro)
+                ficha = it.agregar_a_memoria(nombre or (os.path.basename(miembro) if miembro else r["url_final"]),
+                                             "xlsx" if r["tipo"] == "xlsx" else "url", r["contenido"], r["url_final"])
             elif accion == "quitar":
                 ok = it.memoria.quitar(str(data.get("id", "")))
                 it.reconstruir()
@@ -905,6 +907,7 @@ CATALOGO_HERRAMIENTAS_MCP: List[Dict[str, Any]] = [
                 "contenido_base64": {"type": "string", "description": "Archivo .xlsx en base64 (máximo 8 MB)."},
                 "texto": {"type": "string", "description": "Texto a guardar (máximo 2 MB)."},
                 "url": {"type": "string", "description": "URL pública (http/https) cuyo contenido se guarda."},
+                "miembro": {"type": "string", "description": "Con agregar_url: ruta de un archivo dentro de un .zip publicado (p. ej. el paquete de Zenodo); se guarda ese archivo, byte por byte."},
                 "id": {"type": "string", "description": "Identificador de la entrada a quitar (ver listar)."},
                 "pagina": {"type": "integer", "default": 1},
             },

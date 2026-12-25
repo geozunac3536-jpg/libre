@@ -361,5 +361,42 @@ class PruebasOperacionesDeLaLibreria(unittest.TestCase):
         self.assertEqual(nuevo().responder("¿Qué nivel de aceite lleva el motor?")["cuerpo_certificado"]["tipo"], "CONSULTA_DOCUMENTAL")
 
 
+class PruebasZipPublicado(unittest.TestCase):
+    def test_xlsx_dentro_de_zip_por_url_byte_por_byte(self):
+        import http.server
+        import io
+        import threading
+        import zipfile
+        from unittest import mock
+        import interlocutor.fuentes_web as fw
+        x = xlsx_minimo()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("paquete/datos/compendio.xlsx", x)
+        cuerpo = buf.getvalue()
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.end_headers()
+                self.wfile.write(cuerpo)
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with mock.patch.object(fw, "validar_url", lambda u: None):
+                r = fw.obtener_url(f"http://127.0.0.1:{srv.server_port}/p.zip", "paquete/datos/compendio.xlsx")
+                with self.assertRaises(ValueError):
+                    fw.obtener_url(f"http://127.0.0.1:{srv.server_port}/p.zip", "no/existe.xlsx")
+        finally:
+            srv.shutdown()
+        self.assertEqual((r["tipo"], r["contenido"]), ("xlsx", x))
+        self.assertTrue(r["url_final"].endswith("/p.zip#paquete/datos/compendio.xlsx"))
+
+
 if __name__ == "__main__":
     unittest.main()
