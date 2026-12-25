@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Interlocutor Omnikernel · sesión</title>
+<style>
+  :root {
+    --fondo: #030712; --panel: #071022; --panel2: #0c1a33; --borde: #1e3a5f; --texto: #e8eef7; --tenue: #8ea3bf;
+    --acento: #338ced; --demostrada: #00a888; --reserva: #d28e05; --puente: #338ced; --silencio: #8ea3bf; --error: #e24d8b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--fondo); color: var(--texto);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  .oculto { display: none !important; }
+
+  /* acceso */
+  #acceso { min-height: 100%; display: grid; place-items: center; padding: 24px; }
+  #acceso form { width: min(420px, 100%); background: var(--panel); border: 1px solid var(--borde);
+    border-radius: 14px; padding: 24px; }
+  #acceso h1 { font-size: 19px; margin: 0 0 6px; }
+  #acceso p { color: var(--tenue); margin: 0 0 16px; font-size: 14px; }
+  .campo { width: 100%; background: var(--fondo); border: 1px solid var(--borde); border-radius: 10px; padding: 11px 12px; }
+  .campo:focus { outline: 2px solid var(--acento); outline-offset: 1px; }
+  .boton { background: var(--acento); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer; font-weight: 600; }
+  .boton:disabled { opacity: .5; cursor: default; }
+  .boton.sec { background: transparent; border: 1px solid var(--borde); color: var(--texto); font-weight: 500; }
+  #acceso .boton { width: 100%; margin-top: 12px; }
+  #acceso .aviso { color: var(--error); font-size: 13px; margin-top: 10px; min-height: 1em; }
+
+  /* sesión */
+  #sesion { height: 100%; display: grid; grid-template-rows: auto auto 1fr auto; max-width: 980px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--borde); }
+  header h1 { font-size: 16px; margin: 0; flex: 1; }
+  .pastilla { font-size: 12px; color: var(--tenue); border: 1px solid var(--borde); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+  .pastilla.vivo::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--demostrada); margin-right: 6px; vertical-align: 1px; }
+
+  #memoria { border-bottom: 1px solid var(--borde); background: var(--panel); }
+  #memoria summary { cursor: pointer; padding: 10px 16px; font-weight: 600; list-style: none; display: flex; gap: 8px; align-items: center; }
+  #memoria summary::-webkit-details-marker { display: none; }
+  #memoria summary .pastilla { font-weight: 400; }
+  .ingesta { margin: 0 16px 12px; border: 1.5px dashed var(--borde); border-radius: 12px; padding: 14px; text-align: center;
+    color: var(--tenue); cursor: pointer; }
+  .ingesta.arrastre { border-color: var(--acento); color: var(--texto); background: var(--panel2); }
+  #lista-memoria { list-style: none; margin: 0; padding: 0 16px 12px; display: grid; gap: 6px; max-height: 32vh; overflow: auto; }
+  #lista-memoria li { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; background: var(--fondo);
+    border: 1px solid var(--borde); border-radius: 10px; padding: 8px 10px; }
+  #lista-memoria .nombre { font-weight: 600; word-break: break-all; }
+  #lista-memoria .meta { grid-column: 1 / -1; font: 11.5px/1.4 var(--mono); color: var(--tenue); word-break: break-all; }
+  #lista-memoria button { background: none; border: 1px solid var(--borde); border-radius: 8px; color: var(--tenue); cursor: pointer; padding: 2px 8px; }
+
+  #chat { overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .vacio { color: var(--tenue); text-align: center; margin: auto; max-width: 520px; font-size: 14px; }
+  .msg { max-width: 92%; border-radius: 14px; padding: 10px 13px; border: 1px solid var(--borde); }
+  .msg.yo { align-self: flex-end; background: var(--panel2); }
+  .msg.el { align-self: flex-start; background: var(--panel); }
+  .msg.otro { align-self: center; max-width: 100%; background: transparent; border-style: dashed; font-size: 13px; color: var(--tenue); }
+  .msg .adj { font-size: 12px; color: var(--tenue); margin-top: 4px; }
+  .insignia { display: inline-block; font-size: 11.5px; font-weight: 700; letter-spacing: .3px; border-radius: 6px; padding: 2px 7px;
+    margin-bottom: 6px; color: #031018; }
+  .d-RESPUESTA_DEMOSTRADA { background: var(--demostrada); }
+  .d-EXTRAPOLADO_CON_RESERVA_EXPRESA { background: var(--reserva); }
+  .d-PUENTE_PEDIR_FALTANTE { background: var(--puente); color: #fff; }
+  .d-SILENCIO { background: var(--silencio); }
+  .d-ERROR { background: var(--error); color: #fff; }
+  .respuesta { white-space: pre-wrap; word-break: break-word; }
+  .respuesta.json { font: 12.5px/1.45 var(--mono); }
+  .linea { font-size: 13px; color: var(--tenue); margin-top: 6px; word-break: break-word; }
+  .linea b { color: var(--texto); font-weight: 600; }
+  .hash { font: 11px/1.4 var(--mono); color: var(--tenue); word-break: break-all; margin-top: 6px; }
+
+  footer { border-top: 1px solid var(--borde); padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--fondo); }
+  #adjunto-chip { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; background: var(--panel2);
+    border: 1px solid var(--borde); border-radius: 999px; padding: 3px 6px 3px 12px; margin-bottom: 8px; }
+  #adjunto-chip button { background: none; border: 0; color: var(--tenue); cursor: pointer; font-size: 16px; line-height: 1; }
+  .fila { display: flex; gap: 8px; align-items: flex-end; }
+  #pregunta { flex: 1; resize: none; max-height: 40vh; min-height: 44px; }
+  .icono { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; width: 44px; height: 44px; cursor: pointer;
+    display: grid; place-items: center; flex: none; }
+  .icono svg { width: 20px; height: 20px; }
+  .opciones { display: flex; gap: 8px; margin-top: 8px; align-items: center; font-size: 13px; color: var(--tenue); flex-wrap: wrap; }
+  .opciones input[type=number] { width: 78px; padding: 6px 8px; }
+  .opciones input[type=url] { flex: 1; min-width: 180px; padding: 6px 8px; }
+</style>
+</head>
+<body>
+
+<section id="acceso" class="oculto">
+  <form id="form-acceso" autocomplete="off">
+    <h1>Interlocutor Omnikernel</h1>
+    <p>Escribe tu llave <code>OMNIKERNEL_MCP_TOKEN</code> para abrir la sesión.</p>
+    <input id="llave" class="campo" type="password" placeholder="Llave de acceso" required autocomplete="current-password">
+    <button class="boton" type="submit">Entrar</button>
+    <div class="aviso" id="aviso-acceso" role="alert"></div>
+  </form>
+</section>
+
+<section id="sesion" class="oculto">
+  <header>
+    <h1>Interlocutor Omnikernel</h1>
+    <span class="pastilla vivo" id="estado-vivo">en vivo</span>
+    <button class="boton sec" id="salir" type="button">Salir</button>
+  </header>
+
+  <details id="memoria">
+    <summary>Memoria <span class="pastilla" id="resumen-memoria">…</span></summary>
+    <div class="ingesta" id="ingesta" tabindex="0" role="button">
+      Arrastra aquí un <b>.xlsx</b> o toca para elegirlo. Se guarda como fuente primaria.
+    </div>
+    <input type="file" id="archivo-xlsx" accept=".xlsx" class="oculto">
+    <ul id="lista-memoria"></ul>
+  </details>
+
+  <main id="chat" aria-live="polite">
+    <div class="vacio" id="vacio">
+      Pregunta sobre tu memoria, pide una celda (<code>03!F11</code>) o un cálculo (<code>phi0</code>, <code>A*(Z=26)</code>, <code>pliegue z=1.5</code>).
+      Puedes adjuntar .pdf, .txt, .md, .csv, .html, .py o .json como fuente de esa pregunta. Escribe <code>ayuda</code> para ver todo.
+    </div>
+  </main>
+
+  <footer>
+    <div id="adjunto-chip" class="oculto"><span id="adjunto-nombre"></span><button type="button" id="quitar-adjunto" aria-label="Quitar adjunto">×</button></div>
+    <form class="fila" id="form-chat">
+      <button class="icono" type="button" id="adjuntar" aria-label="Adjuntar archivo" title="Adjuntar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+      </button>
+      <input type="file" id="archivo-chat" class="oculto" accept=".pdf,.txt,.md,.csv,.html,.htm,.py,.json">
+      <textarea id="pregunta" class="campo" rows="1" placeholder="Escribe tu pregunta…"></textarea>
+      <button class="boton" type="submit" id="enviar">Enviar</button>
+    </form>
+    <div class="opciones">
+      <label>Decimales <input type="number" id="decimales" class="campo" min="10" max="600" value="80"></label>
+      <input type="url" id="url" class="campo" placeholder="URL pública como fuente externa (opcional)">
+    </div>
+  </footer>
+</section>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const API = { "X-Omnikernel-Sesion": "1", "Content-Type": "application/json" };
+let adjunto = null;          // {nombre, texto}
+let ultimoTurno = 0;         // último turno de la bitácora ya mostrado
+let versionMemoria = null;   // cambia cuando alguien (web o Claude) modifica la memoria
+const turnosPropios = new Set();
+
+async function api(ruta, cuerpo) {
+  const r = await fetch(ruta, cuerpo === undefined ? { headers: { "X-Omnikernel-Sesion": "1" } }
+                                                   : { method: "POST", headers: API, body: JSON.stringify(cuerpo) });
+  if (r.status === 401) { mostrarAcceso(); throw new Error("Sesión cerrada"); }
+  const datos = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(datos.error || `HTTP ${r.status}`);
+  return datos;
+}
+
+function mostrarAcceso() { $("sesion").classList.add("oculto"); $("acceso").classList.remove("oculto"); $("llave").focus(); }
+async function mostrarSesion() {
+  $("acceso").classList.add("oculto"); $("sesion").classList.remove("oculto");
+  await refrescarMemoria();
+  const b = await api("/api/bitacora?desde=0");
+  ultimoTurno = b.ultimo_turno || 0;
+  setInterval(sondear, 3000);
+}
+
+$("form-acceso").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("aviso-acceso").textContent = "";
+  const r = await fetch("/sesion/entrar", { method: "POST", headers: API, body: JSON.stringify({ llave: $("llave").value }) });
+  if (r.ok) { $("llave").value = ""; mostrarSesion(); }
+  else $("aviso-acceso").textContent = "Llave incorrecta.";
+});
+$("salir").addEventListener("click", async () => { await fetch("/sesion/salir", { method: "POST", headers: API }); location.reload(); });
+
+// ---------- memoria
+function el(tag, cls, texto) { const n = document.createElement(tag); if (cls) n.className = cls; if (texto !== undefined) n.textContent = texto; return n; }
+
+async function refrescarMemoria() {
+  const m = await api("/api/memoria", { accion: "listar" });
+  $("resumen-memoria").textContent = `${m.total} ${m.total === 1 ? "fuente" : "fuentes"} · ${m.persistencia.replaceAll("_", " ")}`;
+  const ul = $("lista-memoria"); ul.replaceChildren();
+  for (const e of m.entradas) {
+    const li = el("li");
+    li.append(el("span", "nombre", e.nombre));
+    const b = el("button", "", "Quitar"); b.type = "button";
+    b.onclick = async () => { if (confirm(`¿Quitar «${e.nombre}» de la memoria?`)) { await api("/api/memoria", { accion: "quitar", id: e.id }); refrescarMemoria(); } };
+    li.append(b);
+    li.append(el("span", "meta", `${e.tipo} · ${e.bytes} bytes · ${e.agregado}\nSHA-256 ${e.sha256}`));
+    ul.append(li);
+  }
+  if (m.estado_carga && m.estado_carga !== "vacia" && m.estado_carga !== "cargada_desde_boveda")
+    $("resumen-memoria").textContent += ` · ${m.estado_carga.replaceAll("_", " ")}`;
+}
+
+function aBase64(buf) {
+  const bytes = new Uint8Array(buf); let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+async function ingerirXlsx(archivo) {
+  if (!archivo.name.toLowerCase().endsWith(".xlsx")) { alert("La caja de ingesta recibe archivos .xlsx."); return; }
+  $("ingesta").textContent = `Guardando ${archivo.name}…`;
+  try {
+    const f = await api("/api/memoria", { accion: "agregar_xlsx_base64", nombre: archivo.name, contenido_base64: aBase64(await archivo.arrayBuffer()) });
+    agregarMensaje("otro", null, `Memoria: ${f.ya_estaba ? "ya estaba" : "agregado"} «${f.nombre}» · SHA-256 ${f.sha256}` +
+      (f.persistencia ? ` · ${f.persistencia.estado}` : ""));
+  } catch (err) { agregarMensaje("otro", null, `No se pudo guardar ${archivo.name}: ${err.message}`); }
+  $("ingesta").innerHTML = 'Arrastra aquí un <b>.xlsx</b> o toca para elegirlo. Se guarda como fuente primaria.';
+  refrescarMemoria();
+}
+const zona = $("ingesta");
+zona.addEventListener("click", (e) => { if (e.target === zona || e.target.tagName === "B") $("archivo-xlsx").click(); });
+zona.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("archivo-xlsx").click(); } });
+zona.addEventListener("dragover", (e) => { e.preventDefault(); zona.classList.add("arrastre"); });
+zona.addEventListener("dragleave", () => zona.classList.remove("arrastre"));
+zona.addEventListener("drop", (e) => { e.preventDefault(); zona.classList.remove("arrastre"); if (e.dataTransfer.files[0]) ingerirXlsx(e.dataTransfer.files[0]); });
+$("archivo-xlsx").addEventListener("change", (e) => { if (e.target.files[0]) ingerirXlsx(e.target.files[0]); e.target.value = ""; });
+
+// ---------- adjuntos del chat
+let pdfjs = null;
+async function textoDePdf(buf) {
+  if (!pdfjs) {
+    await new Promise((ok, mal) => { const s = document.createElement("script");
+      s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"; s.onload = ok; s.onerror = mal; document.head.append(s); });
+    pdfjs = window.pdfjsLib;
+    pdfjs.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  }
+  const doc = await pdfjs.getDocument({ data: buf }).promise;
+  const paginas = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const c = await (await doc.getPage(p)).getTextContent();
+    let linea = "", lineas = [];
+    for (const it of c.items) { linea += it.str; if (it.hasEOL) { lineas.push(linea); linea = ""; } }
+    if (linea) lineas.push(linea);
+    paginas.push(`# Página ${p}\n` + lineas.join("\n"));
+  }
+  return paginas.join("\n");
+}
+$("adjuntar").addEventListener("click", () => $("archivo-chat").click());
+$("archivo-chat").addEventListener("change", async (e) => {
+  const a = e.target.files[0]; e.target.value = "";
+  if (!a) return;
+  try {
+    const texto = a.name.toLowerCase().endsWith(".pdf") ? await textoDePdf(await a.arrayBuffer()) : await a.text();
+    adjunto = { nombre: a.name, texto };
+    $("adjunto-nombre").textContent = `${a.name} · ${texto.length} caracteres`;
+    $("adjunto-chip").classList.remove("oculto");
+  } catch (err) { alert(`No se pudo leer ${a.name}: ${err.message}`); }
+});
+$("quitar-adjunto").addEventListener("click", () => { adjunto = null; $("adjunto-chip").classList.add("oculto"); });
+
+// ---------- chat
+function agregarMensaje(tipo, titulo, texto) {
+  $("vacio")?.remove();
+  const m = el("div", `msg ${tipo}`);
+  if (titulo) m.append(titulo);
+  if (texto) m.append(el("div", "respuesta", texto));
+  $("chat").append(m); m.scrollIntoView({ block: "end", behavior: "smooth" });
+  return m;
+}
+function linea(m, etiqueta, valor) { const d = el("div", "linea"); d.append(el("b", "", etiqueta + ": "), document.createTextNode(valor)); m.append(d); }
+
+function mostrarActa(r) {
+  const m = el("div", "msg el");
+  if (r.auditoria_canon_ast) {
+    const a = r.auditoria_canon_ast;
+    linea(m, "CanonAST", `${a.archivo}: ${a.total_riesgos_deriva} riesgos de deriva · ${JSON.stringify(a.resumen_por_tipo)}`);
+  }
+  if (r.cuerpo_certificado) {
+    const c = r.cuerpo_certificado;
+    turnosPropios.add(r.turno);
+    m.prepend(el("span", `insignia d-${c.decision}`, c.decision.replaceAll("_", " ")));
+    if (c.respuesta !== null && c.respuesta !== undefined) m.append(contenido(c));
+    if (c.operacion) linea(m, "Operación de la librería", c.operacion + (c.decimales ? ` · ${c.decimales} decimales` : ""));
+    if (c.cita) linea(m, `Fuente (${(c.nivel_fuente || "CORPUS").replaceAll("_", " ")})`, c.cita);
+    if (c.fuente_externa) linea(m, "URL", `${c.fuente_externa.url} · SHA-256 ${c.fuente_externa.sha256_contenido}`);
+    if (c.reserva_expresa) linea(m, "Reserva expresa · no hallado", c.reserva_expresa.terminos_no_hallados.join(", "));
+    if (c.solicitar_unicamente) linea(m, "Falta", c.solicitar_unicamente.join(", ") + (c.como_aportar ? ` — ${c.como_aportar}` : ""));
+    if (c.motivo) linea(m, "Motivo", c.motivo);
+    if (c.nota) linea(m, "Nota", c.nota);
+    m.append(el("div", "hash", `Turno ${r.turno} · hoja ${r.hoja_merkle_sha256}\nRaíz Merkle ${r.raiz_merkle_conversacion}`));
+  }
+  $("chat").append(m); m.scrollIntoView({ block: "end", behavior: "smooth" });
+}
+
+// Celdas: «Hoja!Celda = valor ⟨fórmula⟩»; cálculos: «clave = valor»; textos: tal cual. Ninguna cifra se recorta.
+function contenido(c) {
+  const r = c.respuesta;
+  if (typeof r === "string") return el("div", "respuesta", r);
+  let lineas;
+  if (c.tipo === "CELDA_XLSX") {
+    lineas = r.map((h) => `${h.hoja}!${h.celda} = ${h.valor_guardado ?? "(sin valor guardado en el archivo)"}` +
+                          (h.formula ? `  ⟨${h.formula}⟩` : ""));
+  } else if (!Array.isArray(r) && typeof r === "object") {
+    lineas = Object.entries(r).map(([k, v]) => `${k} = ${typeof v === "object" ? JSON.stringify(v) : v}`);
+  } else {
+    lineas = [JSON.stringify(r, null, 2)];
+  }
+  return el("div", "respuesta json", lineas.join("\n"));
+}
+
+$("form-chat").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const pregunta = $("pregunta").value.trim();
+  if (!pregunta && !adjunto) return;
+  const yo = agregarMensaje("yo", null, pregunta || "(sin pregunta)");
+  if (adjunto) yo.append(el("div", "adj", `Adjunto: ${adjunto.nombre}`));
+  const cuerpo = { pregunta, decimales: Number($("decimales").value) || 80 };
+  if (adjunto) cuerpo.adjunto = adjunto;
+  if ($("url").value.trim()) cuerpo.url = $("url").value.trim();
+  $("pregunta").value = ""; ajustar(); $("enviar").disabled = true;
+  adjunto = null; $("adjunto-chip").classList.add("oculto");
+  try { mostrarActa(await api("/api/preguntar", cuerpo)); }
+  catch (err) { const m = agregarMensaje("el", el("span", "insignia d-ERROR", "ERROR")); m.append(el("div", "respuesta", err.message)); }
+  $("enviar").disabled = false; $("pregunta").focus();
+});
+function ajustar() { const t = $("pregunta"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, innerHeight * 0.4) + "px"; }
+$("pregunta").addEventListener("input", ajustar);
+$("pregunta").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); $("form-chat").requestSubmit(); } });
+
+// ---------- en vivo: turnos de otros canales (Claude por MCP, terminal)
+async function sondear() {
+  try {
+    const b = await api(`/api/bitacora?desde=${ultimoTurno}`);
+    $("estado-vivo").classList.add("vivo"); $("estado-vivo").textContent = "en vivo";
+    for (const t of b.turnos) {
+      ultimoTurno = Math.max(ultimoTurno, t.turno);
+      if (turnosPropios.has(t.turno) || t.canal === "web") continue;
+      const quien = t.canal === "claude_mcp" ? "Claude (MCP)" : t.canal;
+      agregarMensaje("otro", null, `${quien} · turno ${t.turno} · ${t.decision}\n«${t.pregunta}»` + (t.cita ? `\nFuente: ${t.cita}` : ""));
+    }
+    if (versionMemoria !== null && b.memoria_version !== versionMemoria) refrescarMemoria();
+    versionMemoria = b.memoria_version;
+  } catch (err) { $("estado-vivo").classList.remove("vivo"); $("estado-vivo").textContent = "sin conexión"; }
+}
+
+// ---------- arranque
+fetch("/api/estado", { headers: { "X-Omnikernel-Sesion": "1" } })
+  .then((r) => (r.ok ? mostrarSesion() : mostrarAcceso()))
+  .catch(mostrarAcceso);
+</script>
+</body>
+</html>

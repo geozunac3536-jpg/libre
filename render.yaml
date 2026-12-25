@@ -1,13 +1,20 @@
 services:
   - type: web
     name: omnikernel-mcp-caja-cerrada
-    runtime: python
+    runtime: docker
     plan: free
-    buildCommand: "python --version"
-    startCommand: "python -u servidor_mcp_caja_cerrada.py --modo servir --host 0.0.0.0"
+    dockerfilePath: ./Dockerfile
     healthCheckPath: /salud
     envVars:
       - key: OMNIKERNEL_VAULT_KEY
         sync: false
       - key: OMNIKERNEL_MCP_TOKEN
         sync: false
+      - key: OMNIKERNEL_MEMORIA_KEY
+        sync: false
+      - key: OMNIKERNEL_GITHUB_TOKEN
+        sync: false
+      - key: OMNIKERNEL_GITHUB_REPO
+        value: geozunac3536-jpg/libre
+      - key: OMNIKERNEL_GITHUB_RAMA
+        value: memoria

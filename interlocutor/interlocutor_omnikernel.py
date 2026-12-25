@@ -26,6 +26,7 @@ Reglas explícitas (todas con enteros o Decimal; sin azar, sin estadística)
 -------------------------------------------------------------------------
   • Términos de una frase: palabras de 3 o más letras, en minúsculas y sin acentos, quitando la lista
     fija PALABRAS_VACIAS; se comparan por su raíz (se quita una terminación de la lista fija SUFIJOS).
+    Además, identificadores exactos (PATRON_IDENT): «B», «E11», «Z1», «R4», «55».
   • Invariantes: lo que extrae `EscudoDocumental.extraer_invariantes` (montos, fechas, expedientes, …).
   • Fragmento elegido: el que comparte más términos con la pregunta; empate → más invariantes de la
     pregunta presentes; empate → el más corto; empate → el primero en el corpus. Si es un título
@@ -73,7 +74,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 DIR_AQUI = os.path.dirname(os.path.abspath(__file__))
 DIR_REPO = os.path.dirname(DIR_AQUI)
-VERSION_INTERLOCUTOR = "1.1.0"
+VERSION_INTERLOCUTOR = "1.2.0"
 DECIMALES_POR_OMISION = 80
 DECIMALES_MAXIMOS = 600
 Z_MAXIMO = 400
@@ -94,6 +95,7 @@ PATRON_PALABRA = re.compile(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,}")
 PATRON_NUM = r"[+-]?\d+(?:\.\d+)?"
 EXTENSIONES_CORPUS = (".txt", ".md")
 MAX_CARACTERES_RESPUESTA = 1500
+BITACORA_MAXIMA = 200
 
 
 # ---------------------------------------------------------------------------------------------
@@ -138,18 +140,34 @@ def raiz(palabra: str) -> str:
     return palabra
 
 
-def terminos(texto: str) -> List[Tuple[str, str]]:
-    """Pares (raíz, palabra) de contenido, en orden de aparición y sin raíces repetidas (regla explícita)."""
+# Identificadores: letras mayúsculas cortas o claves con dígitos («B», «E11», «Z1», «R4», «55»). Cuentan como
+# términos exactos (sin raíz, distinguiendo mayúsculas). Una sola letra al inicio de la pregunta no cuenta
+# («A qué hora…»).
+PATRON_IDENT = re.compile(r"(?<![\w\-.,/])([A-ZÑ]{1,3}\d{0,4}|[A-Za-z]{0,3}\d+[A-Za-z]?\d*)(?![\w\-.,/%])")
+
+
+def terminos(texto: str, es_pregunta: bool = False) -> List[Tuple[str, str]]:
+    """Pares (clave, palabra) de contenido, en orden y sin claves repetidas (regla explícita):
+    palabras por su raíz y, además, identificadores exactos."""
     vistos: List[Tuple[str, str]] = []
-    raices = set()
+    claves = set()
     for w in PATRON_PALABRA.findall(texto or ""):
         t = sin_acentos(w.lower())
         if t in VACIAS_NORMALIZADAS:
             continue
         r = raiz(t)
-        if r not in raices:
-            raices.add(r)
+        if r not in claves:
+            claves.add(r)
             vistos.append((r, w))
+    inicio = len(texto or "") - len((texto or "").lstrip(" ¿¡\"'«("))
+    for m in PATRON_IDENT.finditer(texto or ""):
+        tok = m.group(1)
+        if es_pregunta and m.start() == inicio and len(tok) == 1:
+            continue
+        clave = "#" + tok
+        if clave not in claves:
+            claves.add(clave)
+            vistos.append((clave, tok))
     return vistos
 
 
@@ -216,6 +234,8 @@ class InterlocutorOmnikernel:
         self.fuentes: List[str] = []
         self.libros: List[Tuple[str, str, Dict[str, Any]]] = []   # (nombre, sha256, libro) de los .xlsx de la memoria
         self.hojas_merkle: List[str] = []
+        self.bitacora: List[Dict[str, Any]] = []
+        self._nombre_fuente = "texto_fuente"
         self.reconstruir()
 
     def reconstruir(self) -> None:
@@ -414,7 +434,7 @@ class InterlocutorOmnikernel:
 
     # ---------- consulta documental
     def _consulta(self, pregunta: str, frags: List[Dict[str, Any]]) -> Dict[str, Any]:
-        tq = terminos(pregunta)
+        tq = terminos(pregunta, es_pregunta=True)
         iq = self.ok.EscudoDocumental.extraer_invariantes(pregunta)
         norm = self.ok.EscudoDocumental.normalizar_clave
         mejor = None
@@ -445,7 +465,23 @@ class InterlocutorOmnikernel:
 
     # ---------- turno
     def responder(self, pregunta: str, texto_fuente: Optional[str] = None,
-                  decimales: int = DECIMALES_POR_OMISION, url: Optional[str] = None) -> Dict[str, Any]:
+                  decimales: int = DECIMALES_POR_OMISION, url: Optional[str] = None,
+                  canal: str = "local", nombre_fuente: Optional[str] = None) -> Dict[str, Any]:
+        """Un turno completo; queda en la bitácora (las últimas BITACORA_MAXIMA) con su canal."""
+        self._nombre_fuente = nombre_fuente or "texto_fuente"
+        acta = self._responder_nucleo(pregunta, texto_fuente, decimales, url)
+        c = acta["cuerpo_certificado"]
+        self.bitacora.append({
+            "turno": acta["turno"], "canal": canal, "hora": acta["sello_forense"]["timestamp"],
+            "pregunta": c.get("pregunta"), "decision": c.get("decision"), "tipo": c.get("tipo"),
+            "cita": c.get("cita"), "nivel_fuente": c.get("nivel_fuente"),
+            "hoja_merkle_sha256": acta["hoja_merkle_sha256"], "raiz_merkle_conversacion": acta["raiz_merkle_conversacion"],
+        })
+        del self.bitacora[:-BITACORA_MAXIMA]
+        return acta
+
+    def _responder_nucleo(self, pregunta: str, texto_fuente: Optional[str], decimales: int,
+                          url: Optional[str]) -> Dict[str, Any]:
         decimales = max(10, min(DECIMALES_MAXIMOS, int(decimales)))
         pregunta = (pregunta or "").strip()
         base = {"interlocutor": f"Interlocutor Omnikernel v{VERSION_INTERLOCUTOR}", "pregunta": pregunta, "decimales": decimales}
@@ -497,7 +533,7 @@ class InterlocutorOmnikernel:
                 return self._sellar({**base, "tipo": "CONSULTA_DOCUMENTAL", "nivel_fuente": "EXTERNA_URL", "decision": ver["decision"],
                                      "veredicto": ver, "respuesta": None, "motivo": f"{type(exc).__name__}: {exc}", "url": url})
         elif texto_fuente:
-            frags = partir_en_fragmentos(texto_fuente, "texto_fuente", "TEXTO_DEL_TURNO")
+            frags = partir_en_fragmentos(texto_fuente, self._nombre_fuente, "TEXTO_DEL_TURNO")
         else:
             frags = self.fragmentos
 

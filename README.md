@@ -33,13 +33,58 @@ sellado con SHA-256 y raíz de Merkle. En Claude aparece como `omnikernel_interl
 
 Secret opcional: `OMNIKERNEL_MEMORIA_KEY` (llave de la memoria; si no existe, se usa `OMNIKERNEL_VAULT_KEY`).
 
+## Servidor permanente (sin correr el workflow)
+
+El workflow sirve para encender la ventanilla un rato. Para tenerla siempre disponible, despliega el `Dockerfile`
+en un servicio que lo mantenga en línea. La URL queda fija y no cambia.
+
+| Servicio (plan gratuito) | Qué pasa sin tráfico | Despertar |
+|---|---|---|
+| **Koyeb** (recomendado) | Duerme tras 1 hora | Segundos |
+| **Render** (`render.yaml`) | Duerme tras 15 minutos | Cerca de 1 minuto |
+
+Lo que sobrevive a cada reinicio:
+
+- **Conexión de Claude:** los tokens OAuth van firmados con tu `OMNIKERNEL_MCP_TOKEN`, no guardados en RAM.
+  Siguen valiendo al despertar. Cambiar esa llave los invalida todos.
+- **Memoria:** con `OMNIKERNEL_GITHUB_TOKEN`, cada cambio se sube cifrado a la rama `memoria` del repositorio y se
+  descarga al arrancar. No va a `main`, para no provocar un redespliegue en cada guardado.
+
+### Koyeb, paso a paso
+
+1. Crea tu cuenta en koyeb.com e inicia **Create Web Service** → **GitHub** → repositorio `libre`, rama `main`.
+2. Constructor: **Dockerfile**. Puerto expuesto: **8000** (HTTP). Health check: ruta `/salud`.
+3. En **Environment variables**, como *secret*:
+   - `PORT` = `8000`
+   - `OMNIKERNEL_VAULT_KEY`
+   - `OMNIKERNEL_MCP_TOKEN` (obligatorio en un servidor permanente)
+   - `OMNIKERNEL_MEMORIA_KEY` (opcional; si falta, se usa la de la bóveda)
+   - `OMNIKERNEL_GITHUB_TOKEN`: token *fine-grained* de GitHub, solo para el repositorio `libre`, con permiso
+     **Contents: Read and write**. Se crea en GitHub → Settings → Developer settings → Fine-grained tokens.
+4. Despliega. Tu dirección queda como `https://<servicio>-<cuenta>.koyeb.app`.
+
+Con Render: **New** → **Blueprint** → este repositorio (`render.yaml` ya trae las variables; solo pon sus valores).
+
+## Página de sesión en vivo
+
+En la dirección del servidor, `/sesion` abre la sesión. Pide tu `OMNIKERNEL_MCP_TOKEN` y deja una cookie
+`HttpOnly` de 12 horas. Tiene:
+
+- **Caja de ingesta .xlsx:** lo que sueltas ahí se guarda en la memoria (fuente primaria), cifrado y con su SHA-256.
+- **Chat:** pregunta, celda (`03!F11`) o cálculo. Admite adjuntos `.pdf`, `.txt`, `.md`, `.csv`, `.html`, `.py` y
+  `.json` como fuente de esa pregunta. Los `.py` además se auditan con `CanonAST`. El texto del `.pdf` se extrae en
+  tu navegador con pdf.js.
+- **En vivo:** cada 3 segundos muestra los turnos que llegan por otros canales, por ejemplo Claude por MCP.
+
+Para la página del repositorio en GitHub Pages: **Settings → Pages → Branch `main`, carpeta `/docs`**. Ahí,
+`docs/index.html` muestra si el servidor está en línea y abre la sesión. No guarda ninguna llave.
+
 ## Cómo conectar Claude a este conector
 
-1. Enciende la ventanilla (sección anterior) y copia la URL `https://....trycloudflare.com/mcp` de la corrida.
-2. En Claude (web), abre **Plugins** (`claude.ai/plugins`; en algunas cuentas **Customize › Connectors**) → **Add** → **Add custom connector**.
-3. Pega la URL que termina en `/mcp` y pulsa **Connect**. Se abre la pantalla de autorización del conector: escribe tu `OMNIKERNEL_MCP_TOKEN`.
-4. En el chat, activa el conector en el menú **+** (Plugins o Connectors). La conexión pasa también a la app móvil.
+1. En Claude (web), abre **Plugins** (`claude.ai/plugins`; en algunas cuentas **Customize › Connectors**) →
+   **Add** → **Add custom connector**.
+2. Pega `https://<tu servidor>/mcp` y pulsa **Connect**. En la pantalla de autorización escribe tu `OMNIKERNEL_MCP_TOKEN`.
+3. En el chat, activa el conector en el menú **+**. La conexión pasa también a la app móvil.
 
-La URL `trycloudflare.com` cambia en cada corrida y deja de existir cuando termina el workflow: cada vez que la
-enciendas, actualiza la URL del conector en Claude. Para una URL fija, despliega con `render.yaml` o el `Dockerfile`.
-Prefiere el flujo de autorización (paso 3) a la URL con la llave dentro (`/mcp/<TOKEN>`), que deja el token guardado en la URL.
+Con el servidor permanente, esto se hace una sola vez. Con el workflow, la URL `trycloudflare.com` cambia en cada
+corrida y hay que actualizarla.
