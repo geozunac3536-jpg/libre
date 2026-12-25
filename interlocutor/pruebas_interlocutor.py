@@ -377,5 +377,108 @@ class PruebasCorpusDelRepositorio(unittest.TestCase):
         self.assertTrue(r["cita"].endswith("compendio.xlsx · 03_Invariantes!fila 1"))
 
 
+def xlsx_con_formulas() -> bytes:
+    """Hoja «03_Inv»: nodo (B1=1), c_nodal (B2=B1+B1), F_3 (B3=B2+B1) y φ (phi) (B4=(B1+SQRT(B3+B2))/B2)."""
+    import io
+    import zipfile
+    m = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    filas = [("nodo", None, "1"), ("c_nodal", "B1+B1", None), ("F_3", "B2+B1", None), ("φ (phi)", "(B1+SQRT(B3+B2))/B2", None)]
+    celdas = ""
+    for i, (et, fo, v) in enumerate(filas, start=1):
+        celdas += f'<row r="{i}"><c r="A{i}" t="inlineStr"><is><t>{et}</t></is></c>'
+        celdas += f'<c r="B{i}"><f>{fo}</f></c>' if fo else f'<c r="B{i}"><v>{v}</v></c>'
+        celdas += "</row>"
+    archivos = {
+        "[Content_Types].xml": '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+        "xl/workbook.xml": f'<workbook xmlns="{m}" xmlns:r="{r}"><sheets><sheet name="03_Inv" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                                      '<Relationship Id="rId1" Target="worksheets/sheet1.xml" Type="x"/></Relationships>',
+        "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{m}"><sheetData>{celdas}</sheetData></worksheet>',
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for k, v in archivos.items():
+            z.writestr(k, v)
+    return buf.getvalue()
+
+
+def interlocutor_con_libro() -> InterlocutorOmnikernel:
+    import tempfile
+    d = tempfile.mkdtemp()
+    with open(os.path.join(d, "libro.xlsx"), "wb") as fh:
+        fh.write(xlsx_con_formulas())
+    it = InterlocutorOmnikernel(MOD, [d])
+    it.agregar_texto(CORPUS, "corpus_prueba.md")
+    return it
+
+
+class PruebasDialogoDeduccionEntregables(unittest.TestCase):
+    def test_sinonimos_de_uso_general(self):
+        it = InterlocutorOmnikernel(MOD)
+        it.agregar_texto("Para detener la ventanilla pulsa Cancel workflow.", "guia.md")
+        c = it.responder("¿Cómo apago la ventanilla?")["cuerpo_certificado"]
+        self.assertEqual((c["decision"], c["respuesta"]), ("RESPUESTA_DEMOSTRADA", "Para detener la ventanilla pulsa Cancel workflow."))
+        self.assertNotEqual([k for k, _ in terminos("cifrada")], [k for k, _ in terminos("cifra")])  # sustantivos: sin raíz
+
+    def test_griego_y_su_nombre_son_el_mismo_termino(self):
+        self.assertEqual([k for k, _ in terminos("phi")], [k for k, _ in terminos("φ")])
+        self.assertEqual([k for k, _ in terminos("Sigma")], ["#Σ"])
+
+    def test_deduccion_literal_desde_el_libro(self):
+        c = interlocutor_con_libro().responder("¿Cómo se deduce φ?")["cuerpo_certificado"]
+        self.assertEqual(c["tipo"], "DEDUCCION_XLSX")
+        self.assertEqual(c["respuesta"], [
+            "03_Inv!B4 = (sin valor guardado en el archivo)  ⟨=(B1+SQRT(B3+B2))/B2⟩  — φ (phi)",
+            "03_Inv!B1 = 1  — nodo",
+            "03_Inv!B3 = (sin valor guardado en el archivo)  ⟨=B2+B1⟩  — F_3",
+            "03_Inv!B2 = (sin valor guardado en el archivo)  ⟨=B1+B1⟩  — c_nodal",
+        ])
+        self.assertEqual(c["nivel_fuente"], "PRIMARIA_REPOSITORIO")
+
+    def test_seguimiento_de_celda_y_de_calculo(self):
+        it = interlocutor_con_libro()
+        it.responder("03!B3")
+        c = it.responder("¿y B2?")["cuerpo_certificado"]
+        self.assertEqual((c["respuesta"][0]["celda"], c["contexto"]["regla"]), ("B2", "misma hoja de la pregunta anterior, otra celda"))
+        c = it.responder("¿y su fórmula?")["cuerpo_certificado"]
+        self.assertEqual((c["tipo"], c["celda_inicial"]), ("DEDUCCION_XLSX", ["03_Inv", "B2"]))
+        it.responder("pliegue z=1.5")
+        c = it.responder("¿y con z=2?")["cuerpo_certificado"]
+        self.assertEqual((c["contexto"]["pregunta_resuelta"], c["entrada"]), ("pliegue z=2", {"z": "2"}))
+
+    def test_seguimiento_de_consulta_suma_terminos(self):
+        it = nuevo()
+        it.responder("¿Por dónde pasa la ruta?")
+        c = it.responder("¿y dónde termina?")["cuerpo_certificado"]
+        self.assertEqual(c["respuesta"], "La ruta pasa por Puebla y termina en Ramos Arizpe.")
+        self.assertEqual(c["contexto"]["regla"], "términos de la pregunta anterior más los nuevos")
+
+    def test_codigo_python_reproduce_exactamente(self):
+        import contextlib
+        import io
+        for q in ("A*(Z=26) como python", "pliegue z=1.5 como python", "lbcu Q=0.5 Sigma=0.8 tau=1 como python",
+                  "malla (0.5, 0.5, 0.25); (1, 1, 0.5) como python", "phi0 alpha_puro como python"):
+            with self.subTest(q=q):
+                c = nuevo().responder(q, decimales=40)["cuerpo_certificado"]
+                e = c["entregable"]
+                self.assertEqual(e["auditoria_canon_ast"]["total_riesgos_deriva"], 0)
+                salida = io.StringIO()
+                with contextlib.redirect_stdout(salida):
+                    exec(compile(e["contenido"], e["nombre"], "exec"), {})
+                impreso = dict(l.split(" = ", 1) for l in salida.getvalue().strip().splitlines())
+                for k, v in c["respuesta"].items():
+                    if k in impreso:
+                        self.assertEqual(impreso[k], str(v), (q, k))
+
+    def test_csv_json_y_texto_sin_recortar(self):
+        c = nuevo().responder("phi0 en csv")["cuerpo_certificado"]
+        self.assertEqual(c["entregable"]["contenido"], "clave,valor\nphi0," + c["respuesta"]["phi0"] + "\n")
+        c = nuevo().responder("03!F11 en json")["cuerpo_certificado"]
+        self.assertIsNone(c.get("entregable"))  # sin libro: no hay respuesta, no hay entregable
+        c = nuevo().responder("¿Cada cuántos kilómetros se cambia el aceite? en texto")["cuerpo_certificado"]
+        self.assertEqual(c["entregable"]["contenido"], "El aceite del motor se cambia cada 20,000 kilómetros.\n")
+
+
 if __name__ == "__main__":
     unittest.main()

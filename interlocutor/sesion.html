@@ -29,6 +29,7 @@
   .boton { background: var(--acento); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer; font-weight: 600; }
   .boton:disabled { opacity: .5; cursor: default; }
   .boton.sec { background: transparent; border: 1px solid var(--borde); color: var(--texto); font-weight: 500; }
+  a.boton { max-width: 100%; overflow-wrap: anywhere; }
   #acceso .boton { width: 100%; margin-top: 12px; }
   #acceso .aviso { color: var(--error); font-size: 13px; margin-top: 10px; min-height: 1em; }
 
@@ -119,7 +120,9 @@
   <main id="chat" aria-live="polite">
     <div class="vacio" id="vacio">
       Pregunta sobre tu memoria, pide una celda (<code>03!F11</code>) o un cálculo (<code>phi0</code>, <code>A*(Z=26)</code>, <code>pliegue z=1.5</code>).
-      Puedes adjuntar .pdf, .txt, .md, .csv, .html, .py o .json como fuente de esa pregunta. Escribe <code>ayuda</code> para ver todo.
+      Puedes adjuntar .pdf, .txt, .md, .csv, .html, .py o .json como fuente de esa pregunta. Pide <code>¿cómo se deduce φ?</code>
+      para ver la cadena del libro, sigue con <code>¿y E12?</code> o <code>¿y con z=2?</code>, y agrega <code>como python</code>,
+      <code>en csv</code> o <code>en json</code> para descargar. Escribe <code>ayuda</code> para ver todo.
     </div>
   </main>
 
@@ -282,6 +285,20 @@ function mostrarActa(r) {
     if (c.reserva_expresa) linea(m, "Reserva expresa · no hallado", c.reserva_expresa.terminos_no_hallados.join(", "));
     if (c.solicitar_unicamente) linea(m, "Falta", c.solicitar_unicamente.join(", ") + (c.como_aportar ? ` — ${c.como_aportar}` : ""));
     if (c.motivo) linea(m, "Motivo", c.motivo);
+    if (c.contexto) linea(m, "Seguimiento", `${c.contexto.regla} → «${c.contexto.pregunta_resuelta}»`);
+    if (c.continua) linea(m, "La cadena sigue", `${c.continua.pendientes} celdas más — pide «${c.continua.pedir}»`);
+    if (c.otras_filas_candidatas) linea(m, "Otras filas posibles", c.otras_filas_candidatas.join(" · "));
+    if (c.entregable) {
+      const e = c.entregable;
+      if (e.contenido) {
+        if (e.formato === "python") m.append(el("div", "respuesta json", e.contenido));
+        const a = el("a", "boton sec", `Descargar ${e.nombre}`);
+        a.href = URL.createObjectURL(new Blob([e.contenido], { type: "text/plain;charset=utf-8" }));
+        a.download = e.nombre; a.style.display = "inline-block"; a.style.marginTop = "8px"; a.style.textDecoration = "none";
+        m.append(a);
+        if (e.auditoria_canon_ast) linea(m, "CanonAST del código", `${e.auditoria_canon_ast.total_riesgos_deriva} riesgos de deriva`);
+      } else if (e.nota) linea(m, "Entregable", e.nota);
+    }
     if (c.nota) linea(m, "Nota", c.nota);
     m.append(el("div", "hash", `Turno ${r.turno} · hoja ${r.hoja_merkle_sha256}\nRaíz Merkle ${r.raiz_merkle_conversacion}`));
   }
@@ -292,6 +309,7 @@ function mostrarActa(r) {
 function contenido(c) {
   const r = c.respuesta;
   if (typeof r === "string") return el("div", "respuesta", r);
+  if (c.tipo === "DEDUCCION_XLSX") return el("div", "respuesta json", r.join("\n"));
   let lineas;
   if (c.tipo === "CELDA_XLSX") {
     lineas = r.map((h) => `${h.hoja}!${h.celda} = ${h.valor_guardado ?? "(sin valor guardado en el archivo)"}` +

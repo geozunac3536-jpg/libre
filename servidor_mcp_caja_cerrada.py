@@ -873,7 +873,10 @@ CATALOGO_HERRAMIENTAS_MCP: List[Dict[str, Any]] = [
             "con su cita; o ejecuta un cálculo de la librería ('phi0', 'constantes', 'A*(Z=26)', 'h(LI=0.5)', "
             "'pliegue z=1.5', 'poligono N=360', 'lbcu Q=0.5 Sigma=0.8 tau=1'). No redacta ni opina: EVetoGate "
             "decide RESPUESTA_DEMOSTRADA, EXTRAPOLADO_CON_RESERVA_EXPRESA, PUENTE_PEDIR_FALTANTE (lista lo que "
-            "falta) o SILENCIO, y cada turno se sella con SHA-256 y raíz de Merkle."
+            "falta) o SILENCIO, y cada turno se sella con SHA-256 y raíz de Merkle. También: cadena de deducción literal "
+            "de tus .xlsx ('¿cómo se deduce φ?', 'cadena de 03!E11'), seguimiento del tema ('¿y E12?', '¿y con z=2?') y "
+            "entregables al final de la pregunta ('como python' da un script que reproduce el cálculo, auditado con "
+            "CanonAST; 'en csv', 'en json', 'en texto')."
         ),
         "annotations": {"title": "Interlocutor Determinista Omnikernel", **ANOTACIONES_SOLO_LECTURA},
         "inputSchema": {

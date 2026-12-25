@@ -15,6 +15,15 @@ aparece como dos herramientas: `omnikernel_interlocutor` y `omnikernel_memoria`.
 | Un cálculo (una operación por pregunta): `phi0`, `constantes`, `A*(Z=26)`, `h(LI=0.5)`, `H(LI=0.5)`, `fragilidad(LI=0.5)`, `pliegue z=1.5`, `radial x=2`, `poligono N=360`, `lbcu Q=0.5 Sigma=0.8 tau=1` (con `kappa`, `kappa_dinamica` y `verificar`), `forma x=0.5`, `derivada x=0.5`, `nivel x=0.5`, `velocidad maxima`, `tanh x=2`, `pow base=2 exp=0.5`, `malla (0.5, 0.5, 0.25); (1, 1, 0.5)`, `autodiagnostico` | El valor que da la librería, con `certificar_decimales` (10 a 600 decimales; 80 por omisión) |
 | Una pregunta con `url` | El fragmento literal de esa página o `.xlsx` público, marcado **FUENTE EXTERNA**, con URL y SHA-256 |
 
+| `¿cómo se deduce φ?` · `cadena de 03!E11` | La cadena de deducción **escrita en tus .xlsx**: la celda, su fórmula, y hacia atrás cada celda de la que depende, con su valor guardado y su rótulo. No se recalcula ni se agrega ningún paso. Si sigue, dice desde qué celda pedir la continuación, y lista otras filas candidatas |
+| Seguimiento: `¿y E12?` · `¿y en la hoja 16?` · `¿y su fórmula?` · `¿y con z=2?` · `¿y dónde termina?` | Usa la pregunta anterior con una regla explícita (misma hoja, misma celda, mismo cálculo con el parámetro nuevo, o términos anteriores más los nuevos) y lo dice en `contexto` |
+| `… como python` · `… en csv` · `… en json` · `… en texto` | El entregable descargable. `como python` da un script que reproduce el cálculo con the_omnikernel (auditado con `CanonAST`) |
+
+Elección de la fila en una deducción libre: más términos de la pregunta → mayor «pureza» de alguna celda de texto
+(fracción de sus términos que son de la pregunta) → tiene fórmula → define el valor en su propia hoja → primera en aparecer.
+Sinónimos: una lista fija de palabras de uso general (apagar/detener, valor/cifra, celda/casilla, …); ningún término del
+marco se renombra. Las letras griegas y su nombre latino son el mismo término (φ = phi, Σ = Sigma).
+
 La compuerta de la librería (`EVetoGate.juzgar` con `EscudoDocumental`) decide cada salida:
 
 - `RESPUESTA_DEMOSTRADA`: cita o cálculo.
