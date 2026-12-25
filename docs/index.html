@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Interlocutor Omnikernel</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #030712; color: #e8eef7;
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding: 20px; box-sizing: border-box; }
+  main { width: min(520px, 100%); background: #071022; border: 1px solid #1e3a5f; border-radius: 14px; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { color: #8ea3bf; margin: 0 0 16px; }
+  label { font-size: 13px; color: #8ea3bf; }
+  input { width: 100%; box-sizing: border-box; background: #030712; border: 1px solid #1e3a5f; border-radius: 10px;
+    padding: 10px 12px; color: inherit; font: inherit; margin: 4px 0 12px; }
+  .estado { display: flex; align-items: center; gap: 8px; margin: 4px 0 16px; }
+  .punto { width: 10px; height: 10px; border-radius: 50%; background: #8ea3bf; }
+  .punto.si { background: #00a888; } .punto.no { background: #e24d8b; } .punto.espera { background: #d28e05; }
+  a.boton { display: block; text-align: center; background: #338ced; color: #fff; text-decoration: none; border-radius: 10px;
+    padding: 11px; font-weight: 600; }
+  code { font: 12.5px ui-monospace, Menlo, Consolas, monospace; word-break: break-all; color: #e8eef7; }
+  .nota { font-size: 13px; color: #8ea3bf; margin-top: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Interlocutor Omnikernel</h1>
+  <p>Sesión determinista sobre <code>the_omnikernel</code>: memoria de .xlsx, chat con adjuntos y conector para Claude.</p>
+  <label for="servidor">Dirección del servidor</label>
+  <input id="servidor" type="url" placeholder="https://tu-servicio.koyeb.app">
+  <div class="estado"><span class="punto" id="punto"></span><span id="texto">Escribe la dirección del servidor.</span></div>
+  <a class="boton" id="abrir" href="#">Abrir la sesión</a>
+  <div class="nota">Conector para Claude: <code id="mcp">—</code></div>
+  <div class="nota">Esta página solo consulta <code>/salud</code>; la sesión pide tu llave en el propio servidor.</div>
+</main>
+<script>
+  const campo = document.getElementById("servidor");
+  const guardado = new URLSearchParams(location.search).get("servidor") || (() => { try { return localStorage.getItem("ok_servidor"); } catch { return null; } })();
+  if (guardado) campo.value = guardado;
+  async function revisar() {
+    const base = campo.value.trim().replace(/\/+$/, "");
+    const punto = document.getElementById("punto"), texto = document.getElementById("texto");
+    document.getElementById("abrir").href = base ? base + "/sesion" : "#";
+    document.getElementById("mcp").textContent = base ? base + "/mcp" : "—";
+    if (!base) return;
+    try { localStorage.setItem("ok_servidor", base); } catch {}
+    punto.className = "punto espera"; texto.textContent = "Consultando… (si estaba dormido, despertar toma unos segundos)";
+    try {
+      const r = await fetch(base + "/salud", { cache: "no-store" });
+      const j = await r.json();
+      punto.className = "punto si"; texto.textContent = `En línea · ${j.peticiones_selladas} peticiones selladas desde el último arranque`;
+    } catch { punto.className = "punto no"; texto.textContent = "Sin respuesta."; }
+  }
+  campo.addEventListener("change", revisar);
+  revisar(); setInterval(revisar, 60000);
+</script>
+</body>
+</html>

@@ -250,5 +250,71 @@ class PruebasFaltantesYWeb(unittest.TestCase):
                          MOD.SelloForense.sha256_bytes("## Ruta\nEl tráiler cruza Puebla de noche.".encode()))
 
 
+class PruebasAdjuntosYSesion(unittest.TestCase):
+    def test_csv_cita_la_fila_exacta(self):
+        from interlocutor.adjuntos import convertir
+        texto, _ = convertir("lotes.csv", "lote,total\nA,10.50\nB,1485200.50\n")
+        r = nuevo().responder("¿cuál es el total del lote B?", texto_fuente=texto, nombre_fuente="lotes.csv")["cuerpo_certificado"]
+        self.assertEqual(r["respuesta"], "fila 3: lote = B | total = 1485200.50")
+        self.assertEqual(r["cita"], "lotes.csv · fragmento 2")
+
+    def test_json_conserva_las_cifras_y_html_solo_texto_visible(self):
+        from interlocutor.adjuntos import convertir
+        texto, _ = convertir("d.json", '{"phi": 1.61803398874989484820458683436563811772, "n": [55, true]}')
+        self.assertEqual(texto.split("\n"), ["phi = 1.61803398874989484820458683436563811772", "n[0] = 55", "n[1] = true"])
+        html, _ = convertir("p.html", "<html><script>x=1</script><body><h1>Título</h1><p>Uno.</p></body></html>")
+        self.assertEqual(html, "# Título\nUno.")
+
+    def test_py_se_audita_con_canon_ast(self):
+        from interlocutor.adjuntos import convertir
+        _, aud = convertir("c.py", "import random\ndef f(m):\n    return float(m) * 0.16 + random.random()\n", MOD)
+        self.assertEqual(aud["total_riesgos_deriva"], 3)
+
+    def test_tipo_no_admitido(self):
+        from interlocutor.adjuntos import convertir
+        with self.assertRaises(ValueError):
+            convertir("virus.exe", "MZ")
+
+    def test_bitacora_registra_canal(self):
+        it = nuevo()
+        it.responder("phi0", canal="web")
+        it.responder("¿de qué?", canal="claude_mcp")
+        self.assertEqual([(t["turno"], t["canal"]) for t in it.bitacora], [(1, "web"), (2, "claude_mcp")])
+
+    def test_tokens_firmados_sobreviven_y_caducan(self):
+        import servidor_mcp_caja_cerrada as srv
+        a, b = srv.GestorOAuth21MCP("LLAVE"), srv.GestorOAuth21MCP("LLAVE")  # b: el mismo servidor tras reiniciar
+        tok = a.firmar("oat", 60)
+        self.assertTrue(b.verificar_bearer_o_token_oauth("Bearer " + tok))
+        self.assertFalse(srv.GestorOAuth21MCP("OTRA").verificar_bearer_o_token_oauth(tok))
+        self.assertFalse(b.verificar_firma(a.firmar("oat", -1), "oat"))
+        self.assertFalse(b.verificar_firma(tok, "web"))
+        self.assertFalse(b.verificar_firma(tok[:-1] + ("A" if tok[-1] != "A" else "B"), "oat"))
+
+    def test_persistencia_github_crea_rama_y_sube(self):
+        from interlocutor.persistencia_github import PersistenciaGitHub
+        llamadas = []
+
+        def falsa(metodo, ruta, cuerpo=None, crudo=False):
+            llamadas.append((metodo, ruta.split("?")[0]))
+            if ruta.startswith("/repos/o/r/git/ref/heads/memoria"):
+                return 404, None
+            if ruta == "/repos/o/r":
+                return 200, {"default_branch": "main"}
+            if ruta == "/repos/o/r/git/ref/heads/main":
+                return 200, {"object": {"sha": "abc"}}
+            if metodo == "POST":
+                return 201, {}
+            if metodo == "GET":
+                return 404, None
+            return 201, {"commit": {"sha": "c0ffee"}}
+
+        p = PersistenciaGitHub("t", "o/r")
+        p._api = falsa
+        self.assertEqual(p.subir(b"cifrado", "m")["commit"], "c0ffee")
+        self.assertIn(("POST", "/repos/o/r/git/refs"), llamadas)
+        self.assertEqual(llamadas[-1], ("PUT", "/repos/o/r/contents/interlocutor/memoria.vault.json"))
+
+
 if __name__ == "__main__":
     unittest.main()

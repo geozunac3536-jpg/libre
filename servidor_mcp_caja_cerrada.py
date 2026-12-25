@@ -224,8 +224,6 @@ class GestorOAuth21MCP:
         self.llave_maestra = limpiar_prefijo_bearer(llave_maestra)
         self.clientes: Dict[str, Dict[str, Any]] = {}
         self.codigos_efimeros: Dict[str, Dict[str, Any]] = {}
-        self.tokens_emitidos: Dict[str, float] = {}
-        self.refresh_emitidos: Dict[str, str] = {}
 
     def verificar_llave_maestra(self, candidata: str) -> bool:
         limpia = limpiar_prefijo_bearer(candidata)
@@ -235,6 +233,28 @@ class GestorOAuth21MCP:
             return False
         return hmac.compare_digest(limpia.encode("utf-8"), self.llave_maestra.encode("utf-8"))
 
+    # Tokens firmados con HMAC-SHA256 sobre la llave maestra: no dependen de la RAM, así que siguen
+    # valiendo cuando el servidor se reinicia o despierta (Koyeb, Render). Cambiar OMNIKERNEL_MCP_TOKEN
+    # los invalida todos.
+    DURACION_ACCESO_S = 86400
+    DURACION_REFRESCO_S = 90 * 86400
+    DURACION_SESION_WEB_S = 12 * 3600
+
+    def firmar(self, tipo: str, segundos: int) -> str:
+        exp = int(time.time()) + int(segundos)
+        cuerpo = f"{tipo}.{exp}"
+        sig = hmac.new(self.llave_maestra.encode("utf-8"), b"OMNIKERNEL_TOKEN_V1|" + cuerpo.encode("ascii"), hashlib.sha256).digest()
+        return f"ok_{tipo}_{exp}." + base64.urlsafe_b64encode(sig).rstrip(b"=").decode("ascii")
+
+    def verificar_firma(self, token: str, tipo: str) -> bool:
+        m = re.fullmatch(r"ok_" + re.escape(tipo) + r"_(\d{1,12})\.([A-Za-z0-9_-]{43})", (token or "").strip())
+        if not m or not self.llave_maestra:
+            return False
+        cuerpo = f"{tipo}.{m.group(1)}"
+        sig = hmac.new(self.llave_maestra.encode("utf-8"), b"OMNIKERNEL_TOKEN_V1|" + cuerpo.encode("ascii"), hashlib.sha256).digest()
+        esperado = base64.urlsafe_b64encode(sig).rstrip(b"=").decode("ascii")
+        return hmac.compare_digest(esperado, m.group(2)) and int(m.group(1)) >= int(time.time())
+
     def verificar_bearer_o_token_oauth(self, recibido_crudo: str) -> bool:
         limpio = limpiar_prefijo_bearer(recibido_crudo)
         if not self.llave_maestra:
@@ -243,14 +263,7 @@ class GestorOAuth21MCP:
             return False
         if hmac.compare_digest(limpio.encode("utf-8"), self.llave_maestra.encode("utf-8")):
             return True
-        ahora = time.time()
-        with self._lock:
-            exp = self.tokens_emitidos.get(limpio)
-            if exp is not None:
-                if ahora <= exp:
-                    return True
-                self.tokens_emitidos.pop(limpio, None)
-        return False
+        return self.verificar_firma(limpio, "oat")
 
     def registrar_cliente_dinamico(self, body: Dict[str, Any]) -> Dict[str, Any]:
         cid = "claude_mcp_" + secrets.token_hex(12)
@@ -310,16 +323,13 @@ class GestorOAuth21MCP:
         grant = params.get("grant_type", "")
         if grant == "refresh_token":
             rt = params.get("refresh_token", "")
-            with self._lock:
-                if rt not in self.refresh_emitidos:
-                    return 400, {"error": "invalid_grant", "error_description": "Refresh token inválido."}
-                nuevo_at = "ok_oat_" + secrets.token_urlsafe(28)
-                self.tokens_emitidos[nuevo_at] = time.time() + 86400.0
+            if not self.verificar_firma(rt, "ort"):
+                return 400, {"error": "invalid_grant", "error_description": "Refresh token inválido o vencido."}
             return 200, {
-                "access_token": nuevo_at,
+                "access_token": self.firmar("oat", self.DURACION_ACCESO_S),
                 "token_type": "Bearer",
-                "expires_in": 86400,
-                "refresh_token": rt,
+                "expires_in": self.DURACION_ACCESO_S,
+                "refresh_token": self.firmar("ort", self.DURACION_REFRESCO_S),
                 "scope": "mcp:tools",
             }
 
@@ -351,17 +361,11 @@ class GestorOAuth21MCP:
             if not hmac.compare_digest(calc, challenge):
                 return 400, {"error": "invalid_grant", "error_description": "Verificación PKCE fallida."}
 
-        access_tok = "ok_oat_" + secrets.token_urlsafe(28)
-        refresh_tok = "ok_ort_" + secrets.token_urlsafe(28)
-        with self._lock:
-            self.tokens_emitidos[access_tok] = time.time() + 86400.0
-            self.refresh_emitidos[refresh_tok] = access_tok
-
         return 200, {
-            "access_token": access_tok,
+            "access_token": self.firmar("oat", self.DURACION_ACCESO_S),
             "token_type": "Bearer",
-            "expires_in": 86400,
-            "refresh_token": refresh_tok,
+            "expires_in": self.DURACION_ACCESO_S,
+            "refresh_token": self.firmar("ort", self.DURACION_REFRESCO_S),
             "scope": info.get("scope", "mcp:tools"),
         }
 
@@ -531,6 +535,8 @@ class MotorCajaCerrada:
         self._lock_ctx = threading.Lock()
         self.kernel = mod_omni.TheOmnikernel(decimales=250, pasos_horizonte=180)
         self._interlocutor: Any = None
+        self.error_persistencia: Optional[str] = None
+        self.version_memoria = 0
 
     def evaluar_liquidacion_base10(self, data: Dict[str, Any]) -> Dict[str, Any]:
         decimales = max(34, min(600, int(data.get("decimales", 250))))
@@ -632,24 +638,43 @@ class MotorCajaCerrada:
         with self._lock_ctx:
             return self.kernel.edge.evaluar_serie(id_s, vals, umbral_critico=umbral)
 
-    def evaluar_interlocutor(self, data: Dict[str, Any]) -> Dict[str, Any]:
+    def evaluar_interlocutor(self, data: Dict[str, Any], canal: str = "claude_mcp") -> Dict[str, Any]:
         """Interlocutor determinista (carpeta `interlocutor/`): cita literal del corpus o cálculo de la librería,
         decidido por EVetoGate y sellado por turno con SHA-256 y raíz de Merkle de la conversación."""
         pregunta = str(data.get("pregunta", ""))
         texto_fuente = data.get("texto_fuente")
+        nombre_fuente = None
+        auditoria = None
+        adj = data.get("adjunto")
+        if isinstance(adj, dict) and adj.get("nombre"):
+            from interlocutor.adjuntos import convertir
+            nombre_fuente = str(adj["nombre"])
+            texto_fuente, auditoria = convertir(nombre_fuente, str(adj.get("texto", "")), self.mod_omni)
+            if not pregunta.strip() and auditoria is not None:
+                return {"auditoria_canon_ast": auditoria}
         if not pregunta.strip():
             raise ValueError("Falta la pregunta.")
         if len(pregunta) > 4000:
             raise ValueError("Pregunta excede 4,000 caracteres.")
-        if texto_fuente is not None and len(str(texto_fuente)) > 250_000:
-            raise ValueError("texto_fuente excede 250 KB.")
+        if texto_fuente is not None and len(str(texto_fuente)) > 2_000_000:
+            raise ValueError("texto_fuente excede 2,000,000 de caracteres.")
         decimales = max(10, min(600, int(data.get("decimales", 80))))
         url = str(data.get("url", "") or "").strip() or None
         with self._lock_ctx:
-            acta = self.interlocutor().responder(pregunta, str(texto_fuente) if texto_fuente else None, decimales, url)
+            acta = self.interlocutor().responder(pregunta, str(texto_fuente) if texto_fuente else None, decimales, url,
+                                                 canal=canal, nombre_fuente=nombre_fuente)
             getcontext().prec = self.kernel.prec_interna
             getcontext().rounding = ROUND_HALF_EVEN
+        if auditoria is not None:
+            acta = {**acta, "auditoria_canon_ast": auditoria}
         return acta
+
+    def bitacora(self, desde: int = 0) -> Dict[str, Any]:
+        with self._lock_ctx:
+            it = self.interlocutor()
+            turnos = [t for t in it.bitacora if t["turno"] > int(desde)]
+            return {"turnos": turnos, "ultimo_turno": len(it.hojas_merkle), "memoria_version": self.version_memoria,
+                    "raiz_merkle_memoria": it.memoria.raiz_merkle()}
 
     def interlocutor(self) -> Any:
         """Interlocutor con su memoria (fuente primaria), creado una vez por servidor."""
@@ -659,10 +684,24 @@ class MotorCajaCerrada:
                 sys.path.insert(0, dir_repo)
             from interlocutor.interlocutor_omnikernel import InterlocutorOmnikernel
             from interlocutor.memoria import MemoriaOmnikernel
-            self._interlocutor = InterlocutorOmnikernel(
-                self.mod_omni, [os.path.join(dir_repo, "interlocutor", "corpus")], MemoriaOmnikernel(self.mod_omni)
-            )
+            from interlocutor.persistencia_github import PersistenciaGitHub
+            persistencia = PersistenciaGitHub.desde_entorno()
+            try:
+                memoria = MemoriaOmnikernel(self.mod_omni, persistencia=persistencia)
+            except Exception as exc:  # red caída o token sin permiso: arranca con lo que haya en disco
+                self.error_persistencia = f"{type(exc).__name__}: {exc}"
+                memoria = MemoriaOmnikernel(self.mod_omni)
+            self._interlocutor = InterlocutorOmnikernel(self.mod_omni, [os.path.join(dir_repo, "interlocutor", "corpus")], memoria)
         return self._interlocutor
+
+    def _persistir_memoria(self, it: Any) -> Dict[str, Any]:
+        """Guarda la memoria cifrada (disco y, si hay token, rama de GitHub) tras cada cambio."""
+        self.version_memoria += 1
+        try:
+            r = it.memoria.guardar()
+            return {"estado": "guardada" + (" en GitHub" if r.get("github") else " en disco"), **r}
+        except Exception as exc:
+            return {"estado": "solo en RAM", "motivo": f"{type(exc).__name__}: {exc}"}
 
     def gestionar_memoria(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Altas, bajas, listado y guardado de la memoria del interlocutor."""
@@ -671,25 +710,34 @@ class MotorCajaCerrada:
         with self._lock_ctx:
             it = self.interlocutor()
             if accion == "listar":
-                return it.memoria.listar(int(data.get("pagina", 1)))
+                lst = it.memoria.listar(int(data.get("pagina", 1)))
+                if self.error_persistencia:
+                    lst["error_persistencia"] = self.error_persistencia
+                return lst
             if accion == "agregar_texto":
                 texto = str(data.get("texto", ""))
                 if not texto.strip() or len(texto) > 2_000_000:
                     raise ValueError("Texto vacío o mayor a 2 MB.")
-                return it.agregar_a_memoria(nombre or "texto", "texto", texto.encode("utf-8"), "texto_mcp")
-            if accion == "agregar_xlsx_base64":
+                ficha = it.agregar_a_memoria(nombre or "texto", "texto", texto.encode("utf-8"), "texto")
+            elif accion == "agregar_xlsx_base64":
                 crudo = base64.b64decode(str(data.get("contenido_base64", "")), validate=True)
                 if not crudo or len(crudo) > 8_000_000:
                     raise ValueError("Archivo vacío o mayor a 8 MB.")
-                return it.agregar_a_memoria(nombre or "archivo.xlsx", "xlsx", crudo, "xlsx_mcp")
-            if accion == "agregar_url":
+                ficha = it.agregar_a_memoria(nombre or "archivo.xlsx", "xlsx", crudo, "xlsx")
+            elif accion == "agregar_url":
                 from interlocutor.fuentes_web import obtener_url
                 r = obtener_url(str(data.get("url", "")))
-                return it.agregar_a_memoria(nombre or r["url_final"], "xlsx" if r["tipo"] == "xlsx" else "url", r["contenido"], r["url_final"])
-            if accion == "quitar":
+                ficha = it.agregar_a_memoria(nombre or r["url_final"], "xlsx" if r["tipo"] == "xlsx" else "url", r["contenido"], r["url_final"])
+            elif accion == "quitar":
                 ok = it.memoria.quitar(str(data.get("id", "")))
                 it.reconstruir()
-                return {"quitado": ok, **it.memoria.listar()}
+                return {"quitado": ok, "persistencia": self._persistir_memoria(it) if ok else None, **it.memoria.listar()}
+            else:
+                ficha = None
+            if ficha is not None:
+                if not ficha.get("ya_estaba"):
+                    ficha["persistencia"] = self._persistir_memoria(it)
+                return ficha
             if accion == "guardar":
                 return it.memoria.guardar()
         raise ValueError(f"Acción no admitida: {accion}")
@@ -1148,6 +1196,7 @@ def crear_servidor_http_mcp_y_caja_cerrada(
 ) -> ThreadingHTTPServer:
 
     gestor_oauth = GestorOAuth21MCP(token_acceso)
+    ruta_html_sesion = os.path.join(os.path.dirname(os.path.abspath(__file__)), "interlocutor", "sesion.html")
 
     class ManejadorUnificadoMCP(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -1159,7 +1208,7 @@ def crear_servidor_http_mcp_y_caja_cerrada(
             xf_host = (self.headers.get("X-Forwarded-Host") or "").split(",", 1)[0].strip()
             host_hdr = xf_host or (self.headers.get("Host") or f"127.0.0.1:{port}").strip()
             xf_proto = (self.headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
-            if xf_proto == "https" or host_hdr.endswith(".trycloudflare.com") or host_hdr.endswith(".onrender.com"):
+            if xf_proto == "https" or host_hdr.endswith((".trycloudflare.com", ".onrender.com", ".koyeb.app")):
                 esquema = "https"
             else:
                 esquema = "http"
@@ -1275,6 +1324,84 @@ def crear_servidor_http_mcp_y_caja_cerrada(
                     return True, ok_url
             return False, False
 
+        # --- SESIÓN WEB EN VIVO (`/sesion`): llave maestra → cookie firmada HttpOnly de 12 h ---
+        def _token_cookie(self) -> str:
+            from http.cookies import SimpleCookie
+            try:
+                c = SimpleCookie(self.headers.get("Cookie", ""))
+                return c["ok_sesion"].value if "ok_sesion" in c else ""
+            except Exception:
+                return ""
+
+        def _autorizado_web(self) -> bool:
+            if not gestor_oauth.llave_maestra:
+                return False  # sin llave configurada, la página web queda cerrada
+            return gestor_oauth.verificar_firma(self._token_cookie(), "web") or \
+                gestor_oauth.verificar_bearer_o_token_oauth(self.headers.get("Authorization", ""))
+
+        def _cookie(self, valor: str, segundos: int) -> Dict[str, str]:
+            seguro = "; Secure" if self._base_publica().startswith("https://") else ""
+            return {"Set-Cookie": f"ok_sesion={valor}; Path=/; Max-Age={segundos}; HttpOnly; SameSite=Strict{seguro}"}
+
+        def _web_get(self, ruta: str, qs: Dict[str, str]) -> bool:
+            if ruta == "/sesion":
+                with open(ruta_html_sesion, "rb") as fh:
+                    self._responder_bytes(200, fh.read(), content_type="text/html; charset=utf-8",
+                                          extra_headers={"X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"})
+                return True
+            if not ruta.startswith("/api/"):
+                return False
+            if not self._autorizado_web():
+                self._responder_json(401, {"error": "Sesión requerida."})
+                return True
+            if ruta == "/api/estado":
+                self._responder_json(200, {"interlocutor": "activo", "peticiones_selladas": len(notario.recibos),
+                                           "persistencia_error": motor.error_persistencia})
+            elif ruta == "/api/bitacora":
+                self._responder_json(200, motor.bitacora(int(qs.get("desde", "0") or 0)))
+            else:
+                self._responder_json(404, {"error": "Ruta no encontrada."})
+            return True
+
+        def _web_post(self, ruta: str, raw: str, t0: int) -> bool:
+            if ruta == "/sesion/entrar":
+                try:
+                    llave = str((json.loads(raw) or {}).get("llave", ""))
+                except Exception:
+                    llave = ""
+                if not gestor_oauth.llave_maestra or not gestor_oauth.verificar_llave_maestra(llave):
+                    notario.log_vivo(f"⚠️ [{ts_cst()}] Llave incorrecta en /sesion")
+                    self._responder_json(401, {"error": "Llave incorrecta."})
+                    return True
+                tok = gestor_oauth.firmar("web", gestor_oauth.DURACION_SESION_WEB_S)
+                self._responder_json(200, {"ok": True}, extra_headers=self._cookie(tok, gestor_oauth.DURACION_SESION_WEB_S))
+                return True
+            if ruta == "/sesion/salir":
+                self._responder_json(200, {"ok": True}, extra_headers=self._cookie("", 0))
+                return True
+            if not ruta.startswith("/api/"):
+                return False
+            if self.headers.get("X-Omnikernel-Sesion") != "1" or not self._autorizado_web():
+                self._responder_json(401, {"error": "Sesión requerida."})
+                return True
+            try:
+                payload = json.loads(raw) if raw.strip() else {}
+                if ruta == "/api/preguntar":
+                    res = motor.evaluar_interlocutor(payload, canal="web")
+                elif ruta == "/api/memoria":
+                    res = motor.gestionar_memoria(payload)
+                else:
+                    self._responder_json(404, {"error": "Ruta no encontrada."})
+                    return True
+            except Exception as exc:
+                self._responder_json(422, {"error": f"{type(exc).__name__}: {exc}"})
+                return True
+            sello = {k: v for k, v in payload.items() if k not in ("contenido_base64", "adjunto")}
+            notario.emitir_recibo(f"web:{ruta}", sello, {"sha256_respuesta": notario.SelloForense.sha256_canonico(res)},
+                                  (time.perf_counter_ns() - t0) / 1e6)
+            self._responder_json(200, res)
+            return True
+
         def _partes_url(self) -> Tuple[str, Dict[str, str]]:
             parsed = urllib.parse.urlsplit(self.path)
             ruta = parsed.path.rstrip("/") or "/"
@@ -1350,6 +1477,13 @@ def crear_servidor_http_mcp_y_caja_cerrada(
                 self._responder_bytes(200, _html_pantalla_autorizacion(qs), content_type="text/html; charset=utf-8")
                 return
 
+            if ruta == "/" and "text/html" in (self.headers.get("Accept") or ""):
+                self._responder_bytes(302, b"", extra_headers={"Location": "/sesion"})
+                return
+
+            if self._web_get(ruta, qs):
+                return
+
             if ruta in ("/", "/salud"):
                 self._responder_json(200, {
                     "estado": "ACTIVO_CAJA_CERRADA_Y_MCP_CLAUDE_V2_3",
@@ -1385,13 +1519,14 @@ def crear_servidor_http_mcp_y_caja_cerrada(
             t0 = time.perf_counter_ns()
             ruta, _ = self._partes_url()
 
+            tope = 12_000_000 if ruta.startswith(("/api/", "/mcp")) else 2_000_000
             try:
-                raw_bytes = self._leer_cuerpo_http(tope_bytes=2_000_000)
+                raw_bytes = self._leer_cuerpo_http(tope_bytes=tope)
             except Exception:
                 self._responder_json(400, {"error": "Cuerpo HTTP malformado."})
                 return
             if raw_bytes is None:
-                self._responder_json(413, {"error": "Carga excede límite de evaluación (2 MB)."})
+                self._responder_json(413, {"error": f"Carga excede el límite ({tope // 1_000_000} MB)."})
                 return
             raw = raw_bytes.decode("utf-8", errors="replace")
 
@@ -1453,6 +1588,9 @@ def crear_servidor_http_mcp_y_caja_cerrada(
                 else:
                     notario.log_vivo(f"⚠️ [{ts_cst()}] Rechazo en /token ({obj_tok.get('error')})")
                 self._responder_json(st_tok, obj_tok)
+                return
+
+            if self._web_post(ruta, raw, t0):
                 return
 
             # --- CANAL PRINCIPAL MCP (`/mcp` o `/mcp/<TOKEN>`) ---
@@ -1940,11 +2078,17 @@ def main() -> None:
         return
 
     token_efectivo = limpiar_prefijo_bearer(args.token_acceso)
+    if not token_efectivo and os.environ.get("PORT"):
+        print("❌ Falta OMNIKERNEL_MCP_TOKEN: en un servidor permanente la llave es obligatoria (Claude y la página /sesion la usan).", flush=True)
+        sys.exit(2)
     if not token_efectivo:
         token_efectivo = "ok_mcp_" + secrets.token_urlsafe(24)
 
     mod_omni, meta_whl = asegurar_the_omnikernel()
     motor = MotorCajaCerrada(mod_omni, tope_partidas_demo=args.tope_partidas_demo)
+    it_inicio = motor.interlocutor()  # descarga la memoria (rama de GitHub o disco) al arrancar
+    print(f"🧠 Memoria del interlocutor: {len(it_inicio.memoria.entradas)} fuentes · {it_inicio.memoria.estado_carga}"
+          + (f" · persistencia: {motor.error_persistencia}" if motor.error_persistencia else ""), flush=True)
     notario = NotarioSesionMerkle(mod_omni, meta_whl, bitacora_vivo=True)
     adaptador = AdaptadorMCPClaude(motor, notario)
     puerto_uso = _puerto_libre() if (es_colab and not os.environ.get("PORT")) else args.port

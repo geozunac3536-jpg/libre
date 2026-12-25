@@ -37,7 +37,8 @@ Los archivos de `interlocutor/corpus/` (vacía por omisión) se leen después de
 ## Reglas (enteros y Decimal; sin azar ni estadística)
 
 - **Términos:** palabras de 3 o más letras, en minúsculas y sin acentos, sin la lista fija `PALABRAS_VACIAS`. Se
-  comparan por raíz: se quita una terminación de la lista fija `SUFIJOS` si quedan al menos 4 letras.
+  comparan por raíz: se quita una terminación de la lista fija `SUFIJOS` si quedan al menos 4 letras. Además cuentan
+  los identificadores exactos (`B`, `E11`, `Z1`, `R4`, `55`).
 - **Invariantes:** los que extrae `EscudoDocumental.extraer_invariantes` (montos, fechas, expedientes, …).
 - **Fragmento elegido:** más términos en común → más invariantes en común → el más corto → el primero. Si es un
   título, la sección completa, mientras no pase de 1500 caracteres (si pasa, solo el fragmento; nunca se corta un texto).
@@ -62,13 +63,21 @@ git add interlocutor/memoria.vault.json && git commit -m "Memoria" && git push
 ```
 
 Desde Claude: `omnikernel_memoria` con `accion` = `agregar_xlsx_base64`, `agregar_texto`, `agregar_url`, `listar`,
-`quitar` o `guardar`. En el workflow, la memoria se guarda al cerrar la ventanilla, se sube como artefacto y, si
-marcas `guardar_memoria_en_repo`, se confirma en el repositorio.
+`quitar` o `guardar`. Cada cambio hecho desde Claude o desde la página se guarda solo.
+
+Con `OMNIKERNEL_GITHUB_TOKEN`, cada cambio se sube también a la rama `memoria` del repositorio y se descarga
+al arrancar (`persistencia_github.py`).
 
 Cifrado: HKDF-SHA256 + CTR-HMAC-SHA256 + HMAC-SHA256, el mismo esquema de la bóveda del conector. Es determinista:
 la misma memoria con la misma llave da el mismo archivo. El archivo no guarda en claro nombres, huellas ni número de
 entradas. Si la bóveda existe pero la llave no la abre, el interlocutor arranca con la memoria vacía y **no la
 sobrescribe**. Sin llave, la memoria vive solo en RAM.
+
+## Página de sesión
+
+`/sesion` en el servidor: acceso con `OMNIKERNEL_MCP_TOKEN`, caja de ingesta `.xlsx` y chat con adjuntos `.pdf`,
+`.txt`, `.md`, `.csv`, `.html`, `.py` y `.json` (`adjuntos.py` los convierte a texto citable sin alterar cifras; los
+`.py` pasan por `CanonAST`). Muestra en vivo los turnos de otros canales, como Claude por MCP. Ver el README raíz.
 
 ## Uso
 

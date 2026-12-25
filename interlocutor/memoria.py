@@ -62,12 +62,19 @@ def descifrar(boveda: Dict[str, Any], llave: str) -> bytes:
 class MemoriaOmnikernel:
     """Entradas: {id, nombre, tipo, origen, sha256, bytes, agregado, contenido_b64}."""
 
-    def __init__(self, mod_omni: Any, ruta: Optional[str] = None) -> None:
+    def __init__(self, mod_omni: Any, ruta: Optional[str] = None, persistencia: Any = None) -> None:
         self.ok = mod_omni
         self.ruta = ruta or os.environ.get("OMNIKERNEL_MEMORIA_RUTA", RUTA_MEMORIA_POR_OMISION)
+        self.persistencia = persistencia
         self.entradas: List[Dict[str, Any]] = []
         self.cambios_sin_guardar = False
         self.estado_carga = "vacia"
+        self.ultima_subida: Optional[Dict[str, Any]] = None
+        if self.persistencia is not None:
+            remoto = self.persistencia.descargar()  # la copia de la rama manda sobre la del disco
+            if remoto:
+                with open(self.ruta, "wb") as fh:
+                    fh.write(remoto)
         if os.path.isfile(self.ruta):
             llave = llave_memoria()
             if not llave:
@@ -122,7 +129,10 @@ class MemoriaOmnikernel:
         return {"entradas": [self._ficha(e) for e in self.entradas[ini:ini + por_pagina]], "total": len(self.entradas),
                 "pagina": pagina, "paginas": max(1, -(-len(self.entradas) // por_pagina)),
                 "raiz_merkle_memoria": self.raiz_merkle(), "estado_carga": self.estado_carga,
-                "cambios_sin_guardar": self.cambios_sin_guardar, "persistencia": "cifrada" if llave_memoria() else "solo_RAM"}
+                "cambios_sin_guardar": self.cambios_sin_guardar,
+                "persistencia": ("cifrada_en_github_rama_" + self.persistencia.rama) if (llave_memoria() and self.persistencia)
+                else ("cifrada_en_disco" if llave_memoria() else "solo_RAM"),
+                "ultima_subida": self.ultima_subida}
 
     # ---------- persistencia
     def guardar(self, ruta: Optional[str] = None) -> Dict[str, Any]:
@@ -138,6 +148,11 @@ class MemoriaOmnikernel:
         with open(destino, "w", encoding="utf-8") as fh:
             json.dump(boveda, fh, indent=1, ensure_ascii=False)
         self.cambios_sin_guardar = False
-        return {"ruta": os.path.relpath(destino, DIR_REPO) if destino.startswith(DIR_REPO) else destino,
+        if self.persistencia is not None and os.path.abspath(destino) == os.path.abspath(self.ruta):
+            with open(destino, "rb") as fh:
+                self.ultima_subida = self.persistencia.subir(
+                    fh.read(), f"Memoria cifrada del interlocutor ({len(self.entradas)} entradas)")
+        return {"github": self.ultima_subida,
+                "ruta": os.path.relpath(destino, DIR_REPO) if destino.startswith(DIR_REPO) else destino,
                 "entradas": len(self.entradas), "raiz_merkle_memoria": self.raiz_merkle(),
                 "sha256_archivo": self.ok.SelloForense.sha256_archivo(destino)}
