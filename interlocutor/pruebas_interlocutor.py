@@ -361,5 +361,21 @@ class PruebasOperacionesDeLaLibreria(unittest.TestCase):
         self.assertEqual(nuevo().responder("¿Qué nivel de aceite lleva el motor?")["cuerpo_certificado"]["tipo"], "CONSULTA_DOCUMENTAL")
 
 
+class PruebasCorpusDelRepositorio(unittest.TestCase):
+    def test_xlsx_en_la_carpeta_corpus(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "compendio.xlsx"), "wb") as fh:
+            fh.write(xlsx_minimo())
+        it = InterlocutorOmnikernel(MOD, [d])
+        c = it.responder("03!B1")["cuerpo_certificado"]
+        self.assertEqual(c["respuesta"][0]["valor_guardado"],
+                         "1.61803398874989484820458683436563811772030917980576286213544862270526046281890245")
+        self.assertEqual(c["respuesta"][0]["sha256_archivo"], MOD.SelloForense.sha256_bytes(xlsx_minimo()))
+        r = it.responder("¿Qué es la fricción universal?")["cuerpo_certificado"]
+        self.assertEqual(r["nivel_fuente"], "PRIMARIA_REPOSITORIO")
+        self.assertTrue(r["cita"].endswith("compendio.xlsx · 03_Invariantes!fila 1"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -93,7 +93,7 @@ ningun ningún ninguna and the for with what which who how why when where este e
 
 PATRON_PALABRA = re.compile(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,}")
 PATRON_NUM = r"[+-]?\d+(?:\.\d+)?"
-EXTENSIONES_CORPUS = (".txt", ".md")
+EXTENSIONES_CORPUS = (".txt", ".md", ".xlsx")
 MAX_CARACTERES_RESPUESTA = 1500
 BITACORA_MAXIMA = 200
 
@@ -232,7 +232,7 @@ class InterlocutorOmnikernel:
         self.rutas_corpus = list(rutas_corpus or [])
         self.fragmentos: List[Dict[str, Any]] = []
         self.fuentes: List[str] = []
-        self.libros: List[Tuple[str, str, Dict[str, Any]]] = []   # (nombre, sha256, libro) de los .xlsx de la memoria
+        self.libros: List[Tuple[str, str, Dict[str, Any], str]] = []   # (nombre, sha256, libro, nivel) de cada .xlsx
         self.hojas_merkle: List[str] = []
         self.bitacora: List[Dict[str, Any]] = []
         self._nombre_fuente = "texto_fuente"
@@ -246,7 +246,7 @@ class InterlocutorOmnikernel:
             for e in self.memoria.entradas:
                 datos = self.memoria.contenido(e)
                 if e["tipo"] == "xlsx":
-                    self.libros.append((e["nombre"], e["sha256"], leer_xlsx(datos)))
+                    self.libros.append((e["nombre"], e["sha256"], leer_xlsx(datos), "PRIMARIA_MEMORIA"))
                     nuevos = fragmentos_de_xlsx(datos, e["nombre"], "PRIMARIA_MEMORIA")
                 else:
                     nuevos = partir_en_fragmentos(datos.decode("utf-8", errors="replace"), e["nombre"], "PRIMARIA_MEMORIA")
@@ -267,8 +267,8 @@ class InterlocutorOmnikernel:
         return ficha
 
     # ---------- corpus
-    def agregar_texto(self, texto: str, fuente: str) -> int:
-        nuevos = partir_en_fragmentos(texto, fuente)
+    def agregar_texto(self, texto: str, fuente: str, nivel: str = "CORPUS") -> int:
+        nuevos = partir_en_fragmentos(texto, fuente, nivel)
         self.fragmentos.extend(nuevos)
         if nuevos and fuente not in self.fuentes:
             self.fuentes.append(fuente)
@@ -283,8 +283,21 @@ class InterlocutorOmnikernel:
         elif os.path.isfile(ruta):
             archivos = [ruta]
         for a in sorted(archivos):
-            with open(a, "r", encoding="utf-8") as fh:
-                total += self.agregar_texto(fh.read(), os.path.relpath(a, DIR_REPO))
+            nombre = os.path.relpath(a, DIR_REPO)
+            if a.lower().endswith(".xlsx"):
+                # .xlsx puesto en el repositorio: fuente primaria pública, con consulta de celdas exactas
+                from .lector_xlsx import leer_xlsx
+                with open(a, "rb") as fh:
+                    datos = fh.read()
+                self.libros.append((nombre, self.ok.SelloForense.sha256_bytes(datos), leer_xlsx(datos), "PRIMARIA_REPOSITORIO"))
+                nuevos = fragmentos_de_xlsx(datos, nombre, "PRIMARIA_REPOSITORIO")
+                self.fragmentos.extend(nuevos)
+                if nuevos:
+                    self.fuentes.append(nombre)
+                total += len(nuevos)
+            else:
+                with open(a, "r", encoding="utf-8") as fh:
+                    total += self.agregar_texto(fh.read(), nombre, "PRIMARIA_REPOSITORIO")
         return total
 
     # ---------- núcleo de la librería
@@ -462,11 +475,11 @@ class InterlocutorOmnikernel:
         for cit, simple, col, fila in refs:
             token, ref = (cit or simple), f"{col}{fila}"
             encontrada = False
-            for nombre, sha, libro in self.libros:
+            for nombre, sha, libro, nivel in self.libros:
                 hojas = [h for h in libro if h == token] or [h for h in libro if h.startswith(token + "_")]
                 if len(hojas) == 1:
                     valor, formula = libro[hojas[0]].get(ref, ("", None))
-                    halladas.append({"archivo": nombre, "sha256_archivo": sha, "hoja": hojas[0], "celda": ref,
+                    halladas.append({"archivo": nombre, "sha256_archivo": sha, "nivel_fuente": nivel, "hoja": hojas[0], "celda": ref,
                                      "valor_guardado": valor if valor != "" else None, "formula": formula})
                     encontrada = True
             if not encontrada:
@@ -537,7 +550,8 @@ class InterlocutorOmnikernel:
                 texto = json.dumps(cel["halladas"], ensure_ascii=False, sort_keys=True)
                 tau = -1 if cel["faltan"] else 1
                 ver = self._compuerta("CELDA", Decimal(1), Decimal(1), tau, texto, texto, cel["faltan"] or None, decimales)
-                cuerpo = {**base, "tipo": "CELDA_XLSX", "nivel_fuente": "PRIMARIA_MEMORIA", "decision": ver["decision"],
+                niveles = sorted({h["nivel_fuente"] for h in cel["halladas"]})
+                cuerpo = {**base, "tipo": "CELDA_XLSX", "nivel_fuente": " + ".join(niveles) or None, "decision": ver["decision"],
                           "veredicto": ver, "respuesta": cel["halladas"] or None,
                           "cita": " · ".join(f"{h['archivo']} · {h['hoja']}!{h['celda']}" for h in cel["halladas"]) or None,
                           "nota": "Valor tal como está guardado en el archivo; las fórmulas no se recalculan."}
