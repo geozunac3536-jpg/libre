@@ -36,6 +36,25 @@ Reglas explícitas (todas con enteros o Decimal; sin azar, sin estadística)
   • Con esos tres valores decide `EVetoGate.juzgar`, con sus propias fronteras (Sigma_eq, Q_eq, M_proj < 3).
   • Un cálculo de la librería es un resultado cerrado: Q = Sigma = 1, tau_C = 1.
 
+Fuentes, en este orden de prioridad
+-----------------------------------
+  1. MEMORIA (fuente primaria): lo que tú le das (.xlsx, .txt/.md, texto, URL guardada), cifrado en
+     `interlocutor/memoria.vault.json`. Ver `memoria.py`.
+  2. TEXTO DEL TURNO: el `texto_fuente` que mandes con una pregunta (solo vale para esa pregunta).
+  3. FUENTE EXTERNA: una `url` que mandes con la pregunta; se cita con URL y SHA-256 y no entra a la memoria
+     salvo que la agregues.
+  En un .xlsx se puede pedir una celda exacta: `Hoja!E11` (o el prefijo único de la hoja: `03!E11`).
+
+Cuando falta algo (más reglas explícitas)
+-----------------------------------------
+  • Cálculo pedido con parámetros faltantes ('calcula pliegue', 'h(' sin LI=…): tau_C = −1 → la compuerta
+    responde PUENTE_PEDIR_FALTANTE con la lista exacta de parámetros.
+  • Pregunta con términos que no aparecen en ninguna fuente: tau_C = −1 → PUENTE_PEDIR_FALTANTE pidiendo un dato
+    o una fuente (texto, .xlsx o URL) sobre esos términos.
+  • Si la pregunta trae un invariante (fecha, monto, expediente) que la fuente no tiene: Q = 0 → SILENCIO.
+  • Una respuesta literal no pasa de MAX_CARACTERES_RESPUESTA: si la sección de un título es más larga, se cita
+    solo el fragmento (nunca se corta un texto a la mitad).
+
 Carga de la librería
 --------------------
 `cargar_omnikernel()` usa la misma función del conector (`asegurar_the_omnikernel`): abre la bóveda
@@ -54,7 +73,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 DIR_AQUI = os.path.dirname(os.path.abspath(__file__))
 DIR_REPO = os.path.dirname(DIR_AQUI)
-VERSION_INTERLOCUTOR = "1.0.0"
+VERSION_INTERLOCUTOR = "1.1.0"
 DECIMALES_POR_OMISION = 80
 DECIMALES_MAXIMOS = 600
 Z_MAXIMO = 400
@@ -74,6 +93,7 @@ ningun ningún ninguna and the for with what which who how why when where este e
 PATRON_PALABRA = re.compile(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,}")
 PATRON_NUM = r"[+-]?\d+(?:\.\d+)?"
 EXTENSIONES_CORPUS = (".txt", ".md")
+MAX_CARACTERES_RESPUESTA = 1500
 
 
 # ---------------------------------------------------------------------------------------------
@@ -133,7 +153,7 @@ def terminos(texto: str) -> List[Tuple[str, str]]:
     return vistos
 
 
-def partir_en_fragmentos(texto: str, fuente: str) -> List[Dict[str, Any]]:
+def partir_en_fragmentos(texto: str, fuente: str, nivel: str = "CORPUS") -> List[Dict[str, Any]]:
     """Líneas y, dentro de ellas, oraciones (no corta decimales como 1.5). Cada fragmento recuerda el título
     markdown (línea que empieza con #) bajo el que está, para poder devolver la sección completa."""
     frags: List[Dict[str, Any]] = []
@@ -150,7 +170,7 @@ def partir_en_fragmentos(texto: str, fuente: str) -> List[Dict[str, Any]]:
             n = len(frags) + 1
             if es_titulo:
                 seccion = n
-            frags.append({"fuente": fuente, "n": n, "texto": o, "titulo": es_titulo, "seccion": seccion})
+            frags.append({"fuente": fuente, "n": n, "texto": o, "titulo": es_titulo, "seccion": seccion, "nivel": nivel})
     return frags
 
 
@@ -158,7 +178,27 @@ def texto_de_seccion(frags: List[Dict[str, Any]], f: Dict[str, Any]) -> str:
     """Si el fragmento es un título, la sección literal que encabeza; si no, el propio fragmento."""
     if not f["titulo"]:
         return f["texto"]
-    return "\n".join(x["texto"] for x in frags if x["fuente"] == f["fuente"] and x["seccion"] == f["n"])
+    t = "\n".join(x["texto"] for x in frags if x["fuente"] == f["fuente"] and x["seccion"] == f["n"])
+    return t if len(t) <= MAX_CARACTERES_RESPUESTA else f["texto"]
+
+
+def fragmentos_de_xlsx(datos: bytes, nombre: str, nivel: str) -> List[Dict[str, Any]]:
+    from .lector_xlsx import filas_como_texto, leer_xlsx
+    frags: List[Dict[str, Any]] = []
+    for hoja, fila, texto in filas_como_texto(leer_xlsx(datos)):
+        if terminos(texto) or EscudoInvariantes.hay(texto):
+            frags.append({"fuente": f"{nombre} · {hoja}!fila {fila}", "n": fila, "texto": texto, "titulo": False,
+                          "seccion": None, "nivel": nivel, "hoja": hoja})
+    return frags
+
+
+class EscudoInvariantes:
+    """Puente a EscudoDocumental para decidir si una fila sin palabras (solo cifras) vale como fragmento."""
+    escudo: Any = None
+
+    @classmethod
+    def hay(cls, texto: str) -> bool:
+        return bool(cls.escudo.extraer_invariantes(texto)) if cls.escudo is not None else False
 
 
 # ---------------------------------------------------------------------------------------------
@@ -166,14 +206,45 @@ def texto_de_seccion(frags: List[Dict[str, Any]], f: Dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------------------------
 
 class InterlocutorOmnikernel:
-    def __init__(self, mod_omni: Any, rutas_corpus: Optional[List[str]] = None) -> None:
+    def __init__(self, mod_omni: Any, rutas_corpus: Optional[List[str]] = None, memoria: Any = None) -> None:
         self.ok = mod_omni
+        EscudoInvariantes.escudo = mod_omni.EscudoDocumental
         self._kernels: Dict[int, Any] = {}
+        self.memoria = memoria
+        self.rutas_corpus = list(rutas_corpus or [])
         self.fragmentos: List[Dict[str, Any]] = []
         self.fuentes: List[str] = []
+        self.libros: List[Tuple[str, str, Dict[str, Any]]] = []   # (nombre, sha256, libro) de los .xlsx de la memoria
         self.hojas_merkle: List[str] = []
-        for ruta in (rutas_corpus or []):
+        self.reconstruir()
+
+    def reconstruir(self) -> None:
+        """Fragmentos = memoria (primaria) + archivos del corpus del repositorio, en ese orden."""
+        from .lector_xlsx import leer_xlsx
+        self.fragmentos, self.fuentes, self.libros = [], [], []
+        if self.memoria is not None:
+            for e in self.memoria.entradas:
+                datos = self.memoria.contenido(e)
+                if e["tipo"] == "xlsx":
+                    self.libros.append((e["nombre"], e["sha256"], leer_xlsx(datos)))
+                    nuevos = fragmentos_de_xlsx(datos, e["nombre"], "PRIMARIA_MEMORIA")
+                else:
+                    nuevos = partir_en_fragmentos(datos.decode("utf-8", errors="replace"), e["nombre"], "PRIMARIA_MEMORIA")
+                self.fragmentos.extend(nuevos)
+                if nuevos:
+                    self.fuentes.append(e["nombre"])
+        for ruta in self.rutas_corpus:
             self.agregar_ruta(ruta)
+
+    def agregar_a_memoria(self, nombre: str, tipo: str, contenido: bytes, origen: str) -> Dict[str, Any]:
+        if self.memoria is None:
+            raise RuntimeError("Este interlocutor no tiene memoria configurada.")
+        if tipo == "xlsx":
+            from .lector_xlsx import leer_xlsx
+            leer_xlsx(contenido)  # valida que el archivo se pueda leer antes de guardarlo
+        ficha = self.memoria.agregar(nombre, tipo, contenido, origen)
+        self.reconstruir()
+        return ficha
 
     # ---------- corpus
     def agregar_texto(self, texto: str, fuente: str) -> int:
@@ -301,11 +372,48 @@ class InterlocutorOmnikernel:
         if pedidas:
             return {"operacion": "SemillaUnidad1.deducir", "entrada": {"constantes": pedidas},
                     "resultado": {n: self.cert(getattr(s, n), decimales) for n in pedidas}}
+
+        # Operación reconocida pero sin sus parámetros: solo si se pide calcular o se usa la sintaxis del operador.
+        pide = bool(re.search(r"\bcalcul|\bvalor de\b|\bcuanto vale\b", pl))
+        requeridos = [
+            (r"\bpliegue\b", ["z"], "PerfilAcoplamiento.pliegue_m6_sin_zstar"),
+            (r"\bradial\b", ["x"], "PerfilAcoplamiento.reparto_radial_cuadratico"),
+            (r"\bfragilidad\b", ["LI"], "LBCU.fragilidad"),
+            (r"\bpoligono\b", ["N"], "SelectorSSigma.poligono_discreto_sin_pi"),
+            (r"\bcorredor\b|\ba\s*\*", ["Z"], "SelectorSSigma.optimizar_corredor_entero"),
+        ]
+        for patron, params, op in requeridos:
+            if re.search(patron, pl) and (pide or re.search(r"\ba\s*\*\s*\(", pl)):
+                return {"faltan": params, "operacion": op}
+        if re.search(r"\b[hH]\s*\(", p):
+            return {"faltan": ["LI"], "operacion": "LBCU.h_estructural" if re.search(r"\bh\s*\(", p) else "LBCU.H"}
+        if re.search(r"\blbcu\b", pl) and pide:
+            dados = {k for k in ("q", "sigma") if re.search(r"\b" + k + r"\s*=", pl)}
+            return {"faltan": [n for k, n in (("q", "Q"), ("sigma", "Sigma")) if k not in dados], "operacion": "LBCU"}
         return None
 
+    # ---------- celdas exactas de un .xlsx de la memoria
+    def _celdas(self, pregunta: str) -> Optional[Dict[str, Any]]:
+        refs = re.findall(r"(?:'([^']+)'|([A-Za-z0-9_.\-]+))!\$?([A-Z]{1,3})\$?(\d+)", pregunta)
+        if not refs or not self.libros:
+            return None
+        halladas, faltan = [], []
+        for cit, simple, col, fila in refs:
+            token, ref = (cit or simple), f"{col}{fila}"
+            encontrada = False
+            for nombre, sha, libro in self.libros:
+                hojas = [h for h in libro if h == token] or [h for h in libro if h.startswith(token + "_")]
+                if len(hojas) == 1:
+                    valor, formula = libro[hojas[0]].get(ref, ("", None))
+                    halladas.append({"archivo": nombre, "sha256_archivo": sha, "hoja": hojas[0], "celda": ref,
+                                     "valor_guardado": valor if valor != "" else None, "formula": formula})
+                    encontrada = True
+            if not encontrada:
+                faltan.append(f"{token}!{ref}")
+        return {"halladas": halladas, "faltan": faltan}
+
     # ---------- consulta documental
-    def _consulta(self, pregunta: str, texto_fuente: Optional[str]) -> Dict[str, Any]:
-        frags = partir_en_fragmentos(texto_fuente, "texto_fuente") if texto_fuente else self.fragmentos
+    def _consulta(self, pregunta: str, frags: List[Dict[str, Any]]) -> Dict[str, Any]:
         tq = terminos(pregunta)
         iq = self.ok.EscudoDocumental.extraer_invariantes(pregunta)
         norm = self.ok.EscudoDocumental.normalizar_clave
@@ -325,9 +433,19 @@ class InterlocutorOmnikernel:
         return {"fragmento": f, "texto": texto_f, "terminos_pregunta": tq, "comunes": comunes,
                 "invariantes_pregunta": iq, "invariantes_ok": inv_ok}
 
+    def _fuente_url(self, url: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        from .fuentes_web import obtener_url
+        r = obtener_url(url)
+        datos = r["contenido"]
+        sha = self.ok.SelloForense.sha256_bytes(datos)
+        frags = (fragmentos_de_xlsx(datos, r["url_final"], "EXTERNA_URL") if r["tipo"] == "xlsx"
+                 else partir_en_fragmentos(datos.decode("utf-8", errors="replace"), r["url_final"], "EXTERNA_URL"))
+        return frags, {"url": r["url_final"], "sha256_contenido": sha, "bytes_descargados": r["bytes_descargados"],
+                       "tipo": r["tipo"], "fragmentos": len(frags)}
+
     # ---------- turno
     def responder(self, pregunta: str, texto_fuente: Optional[str] = None,
-                  decimales: int = DECIMALES_POR_OMISION) -> Dict[str, Any]:
+                  decimales: int = DECIMALES_POR_OMISION, url: Optional[str] = None) -> Dict[str, Any]:
         decimales = max(10, min(DECIMALES_MAXIMOS, int(decimales)))
         pregunta = (pregunta or "").strip()
         base = {"interlocutor": f"Interlocutor Omnikernel v{VERSION_INTERLOCUTOR}", "pregunta": pregunta, "decimales": decimales}
@@ -335,12 +453,31 @@ class InterlocutorOmnikernel:
         if pregunta.lower() in ("ayuda", "help", "?"):
             return self._sellar({**base, "tipo": "AYUDA", "decision": "RESPUESTA_DEMOSTRADA", "respuesta": AYUDA})
 
+        # 1) celdas exactas de la memoria
+        if not texto_fuente and not url:
+            cel = self._celdas(pregunta)
+            if cel is not None:
+                texto = json.dumps(cel["halladas"], ensure_ascii=False, sort_keys=True)
+                tau = -1 if cel["faltan"] else 1
+                ver = self._compuerta("CELDA", Decimal(1), Decimal(1), tau, texto, texto, cel["faltan"] or None, decimales)
+                cuerpo = {**base, "tipo": "CELDA_XLSX", "nivel_fuente": "PRIMARIA_MEMORIA", "decision": ver["decision"],
+                          "veredicto": ver, "respuesta": cel["halladas"] or None,
+                          "cita": " · ".join(f"{h['archivo']} · {h['hoja']}!{h['celda']}" for h in cel["halladas"]) or None,
+                          "nota": "Valor tal como está guardado en el archivo; las fórmulas no se recalculan."}
+                if cel["faltan"]:
+                    cuerpo["solicitar_unicamente"] = cel["faltan"]
+                return self._sellar(cuerpo)
+
+        # 2) cálculo con la librería
         try:
-            calc = None if texto_fuente else self._calculo(pregunta, decimales)
+            calc = None if (texto_fuente or url) else self._calculo(pregunta, decimales)
         except (ValueError, InvalidOperation, ArithmeticError) as exc:
             calc = {"error": f"{type(exc).__name__}: {exc}"}
-
         if calc is not None:
+            if "faltan" in calc:
+                ver = self._compuerta("CALCULO", Decimal(1), Decimal(1), -1, "", "", calc["faltan"], decimales)
+                return self._sellar({**base, "tipo": "CALCULO", "decision": ver["decision"], "veredicto": ver,
+                                     "operacion": calc["operacion"], "respuesta": None, "solicitar_unicamente": calc["faltan"]})
             if "error" in calc:
                 ver = self._compuerta("CALCULO", Decimal(1), Decimal(0), 0, "", "", None, decimales)
                 return self._sellar({**base, "tipo": "CALCULO", "decision": ver["decision"], "veredicto": ver,
@@ -350,45 +487,75 @@ class InterlocutorOmnikernel:
             return self._sellar({**base, "tipo": "CALCULO", "decision": ver["decision"], "veredicto": ver,
                                  "operacion": calc["operacion"], "entrada": calc["entrada"], "respuesta": calc["resultado"]})
 
-        c = self._consulta(pregunta, texto_fuente)
+        # 3) consulta documental: URL externa, texto del turno o memoria + corpus
+        externa = None
+        if url:
+            try:
+                frags, externa = self._fuente_url(url)
+            except Exception as exc:  # red, tamaño, dirección rechazada o archivo ilegible
+                ver = self._compuerta("URL", Decimal(1), Decimal(0), 0, "", "", None, decimales)
+                return self._sellar({**base, "tipo": "CONSULTA_DOCUMENTAL", "nivel_fuente": "EXTERNA_URL", "decision": ver["decision"],
+                                     "veredicto": ver, "respuesta": None, "motivo": f"{type(exc).__name__}: {exc}", "url": url})
+        elif texto_fuente:
+            frags = partir_en_fragmentos(texto_fuente, "texto_fuente", "TEXTO_DEL_TURNO")
+        else:
+            frags = self.fragmentos
+
+        c = self._consulta(pregunta, frags)
         nq, ni = len(c["terminos_pregunta"]), len(c["invariantes_pregunta"])
         sigma = (Decimal(len(c["comunes"])) / Decimal(nq)) if nq else Decimal(0)
         q = (Decimal(len(c["invariantes_ok"])) / Decimal(ni)) if ni else Decimal(1)
-        tau = 1 if c["comunes"] else 0
+        tau = 1 if c["comunes"] else (-1 if nq else 0)
+        if tau == -1:
+            sigma = Decimal(1)  # sin respaldo: se retiene y se pide la fuente (no se anula phi_norm)
         faltan = [w for r, w in c["terminos_pregunta"] if (r, w) not in c["comunes"]] + \
                  [x for x in c["invariantes_pregunta"] if x not in c["invariantes_ok"]]
-        f = c["fragmento"]
-        origen = c["texto"]
+        f = c["fragmento"] if c["comunes"] else None
+        origen = c["texto"] if f else ""
         ver = self._compuerta("CONSULTA", q, sigma, tau, origen, origen, faltan or None, decimales)
         cuerpo = {**base, "tipo": "CONSULTA_DOCUMENTAL", "decision": ver["decision"], "veredicto": ver,
                   "reglas": {"Sigma": f"{len(c['comunes'])}/{nq}", "Q": f"{len(c['invariantes_ok'])}/{ni}" if ni else "1 (sin invariantes)",
                              "tau_C": tau, "terminos_pregunta": [w for _, w in c["terminos_pregunta"]],
                              "terminos_hallados": [w for _, w in c["comunes"]]},
-                  "fragmentos_en_corpus": len(self.fragmentos) if not texto_fuente else None}
+                  "fragmentos_consultados": len(frags)}
+        if externa:
+            cuerpo["fuente_externa"] = externa
         if ver["decision"] in ("RESPUESTA_DEMOSTRADA", "EXTRAPOLADO_CON_RESERVA_EXPRESA") and f:
             cuerpo["respuesta"] = origen
-            cuerpo["cita"] = f"{f['fuente']} · " + (f"sección del fragmento {f['n']}" if f["titulo"] else f"fragmento {f['n']}")
+            cuerpo["nivel_fuente"] = f["nivel"]
+            if "hoja" in f:
+                cuerpo["cita"] = f["fuente"]
+            elif f["titulo"]:
+                cuerpo["cita"] = f"{f['fuente']} · sección del fragmento {f['n']}"
+            else:
+                cuerpo["cita"] = f"{f['fuente']} · fragmento {f['n']}"
             if ver["decision"] == "EXTRAPOLADO_CON_RESERVA_EXPRESA":
                 cuerpo["reserva_expresa"] = {"terminos_no_hallados": faltan}
         elif ver["decision"] == "PUENTE_PEDIR_FALTANTE":
             cuerpo["respuesta"] = None
             cuerpo["solicitar_unicamente"] = faltan
+            if tau == -1:
+                cuerpo["como_aportar"] = "Un dato, un texto, un archivo .xlsx/.txt para la memoria o una URL con la fuente."
         else:
             cuerpo["respuesta"] = None
         return self._sellar(cuerpo)
 
 
 AYUDA = (
-    "Pregunta en texto libre: respondo con el fragmento literal del corpus que más términos comparte, con su cita, "
-    "o pido solo lo que falta, o guardo silencio. Cálculos con la librería: 'constantes' · 'phi0 alpha_puro n_top' "
-    "(cualquier campo de SemillaUnidad1) · 'A*(Z=26)' · 'poligono N=360' · 'h(LI=0.5)' · 'H(LI=0.5)' · "
-    "'fragilidad(LI=0.5)' · 'pliegue z=1.5' · 'radial x=2' · 'lbcu Q=0.5 Sigma=0.8 tau=1' · 'autodiagnostico'. "
-    "Decimales: 10 a 600 (por omisión 80)."
+    "Pregunta en texto libre: respondo con el fragmento literal de la memoria (fuente primaria) que más términos "
+    "comparte, con su cita; si falta algo, pido solo eso; si hay contradicción, guardo silencio. "
+    "Celdas exactas de un .xlsx de la memoria: 'Hoja!E11' o '03!E11'. "
+    "Cálculos con la librería: 'constantes' · 'phi0 alpha_puro n_top' (cualquier campo de SemillaUnidad1) · "
+    "'A*(Z=26)' · 'poligono N=360' · 'h(LI=0.5)' · 'H(LI=0.5)' · 'fragilidad(LI=0.5)' · 'pliegue z=1.5' · "
+    "'radial x=2' · 'lbcu Q=0.5 Sigma=0.8 tau=1' · 'autodiagnostico'. Decimales: 10 a 600 (por omisión 80). "
+    "Fuente externa para una pregunta: parámetro url. Para la memoria: agregar .xlsx, .txt/.md, texto o URL."
 )
 
 
-def crear_interlocutor(rutas_corpus: Optional[List[str]] = None) -> InterlocutorOmnikernel:
+def crear_interlocutor(rutas_corpus: Optional[List[str]] = None, ruta_memoria: Optional[str] = None) -> InterlocutorOmnikernel:
+    """Interlocutor con su memoria (fuente primaria) y la carpeta interlocutor/corpus/."""
+    from .memoria import MemoriaOmnikernel
     mod, _ = cargar_omnikernel()
     if rutas_corpus is None:
-        rutas_corpus = [os.path.join(DIR_AQUI, "corpus"), os.path.join(DIR_REPO, "README.md")]
-    return InterlocutorOmnikernel(mod, rutas_corpus)
+        rutas_corpus = [os.path.join(DIR_AQUI, "corpus")]
+    return InterlocutorOmnikernel(mod, rutas_corpus, MemoriaOmnikernel(mod, ruta_memoria))

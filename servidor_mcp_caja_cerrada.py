@@ -644,19 +644,55 @@ class MotorCajaCerrada:
         if texto_fuente is not None and len(str(texto_fuente)) > 250_000:
             raise ValueError("texto_fuente excede 250 KB.")
         decimales = max(10, min(600, int(data.get("decimales", 80))))
+        url = str(data.get("url", "") or "").strip() or None
         with self._lock_ctx:
-            if self._interlocutor is None:
-                dir_repo = os.path.dirname(os.path.abspath(__file__))
-                if dir_repo not in sys.path:
-                    sys.path.insert(0, dir_repo)
-                from interlocutor.interlocutor_omnikernel import InterlocutorOmnikernel
-                self._interlocutor = InterlocutorOmnikernel(
-                    self.mod_omni, [os.path.join(dir_repo, "interlocutor", "corpus"), os.path.join(dir_repo, "README.md")]
-                )
-            acta = self._interlocutor.responder(pregunta, str(texto_fuente) if texto_fuente else None, decimales)
+            acta = self.interlocutor().responder(pregunta, str(texto_fuente) if texto_fuente else None, decimales, url)
             getcontext().prec = self.kernel.prec_interna
             getcontext().rounding = ROUND_HALF_EVEN
         return acta
+
+    def interlocutor(self) -> Any:
+        """Interlocutor con su memoria (fuente primaria), creado una vez por servidor."""
+        if self._interlocutor is None:
+            dir_repo = os.path.dirname(os.path.abspath(__file__))
+            if dir_repo not in sys.path:
+                sys.path.insert(0, dir_repo)
+            from interlocutor.interlocutor_omnikernel import InterlocutorOmnikernel
+            from interlocutor.memoria import MemoriaOmnikernel
+            self._interlocutor = InterlocutorOmnikernel(
+                self.mod_omni, [os.path.join(dir_repo, "interlocutor", "corpus")], MemoriaOmnikernel(self.mod_omni)
+            )
+        return self._interlocutor
+
+    def gestionar_memoria(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Altas, bajas, listado y guardado de la memoria del interlocutor."""
+        accion = str(data.get("accion", "listar"))
+        nombre = str(data.get("nombre", "") or "").strip()
+        with self._lock_ctx:
+            it = self.interlocutor()
+            if accion == "listar":
+                return it.memoria.listar(int(data.get("pagina", 1)))
+            if accion == "agregar_texto":
+                texto = str(data.get("texto", ""))
+                if not texto.strip() or len(texto) > 2_000_000:
+                    raise ValueError("Texto vacío o mayor a 2 MB.")
+                return it.agregar_a_memoria(nombre or "texto", "texto", texto.encode("utf-8"), "texto_mcp")
+            if accion == "agregar_xlsx_base64":
+                crudo = base64.b64decode(str(data.get("contenido_base64", "")), validate=True)
+                if not crudo or len(crudo) > 8_000_000:
+                    raise ValueError("Archivo vacío o mayor a 8 MB.")
+                return it.agregar_a_memoria(nombre or "archivo.xlsx", "xlsx", crudo, "xlsx_mcp")
+            if accion == "agregar_url":
+                from interlocutor.fuentes_web import obtener_url
+                r = obtener_url(str(data.get("url", "")))
+                return it.agregar_a_memoria(nombre or r["url_final"], "xlsx" if r["tipo"] == "xlsx" else "url", r["contenido"], r["url_final"])
+            if accion == "quitar":
+                ok = it.memoria.quitar(str(data.get("id", "")))
+                it.reconstruir()
+                return {"quitado": ok, **it.memoria.listar()}
+            if accion == "guardar":
+                return it.memoria.guardar()
+        raise ValueError(f"Acción no admitida: {accion}")
 
     def evaluar_auditoria_ast(self, data: Dict[str, Any]) -> Dict[str, Any]:
         nombre = str(data.get("nombre_archivo", "script_cliente.py"))
@@ -798,8 +834,33 @@ CATALOGO_HERRAMIENTAS_MCP: List[Dict[str, Any]] = [
                 "pregunta": {"type": "string", "description": "Pregunta en texto libre o instrucción de cálculo ('ayuda' lista las instrucciones)."},
                 "texto_fuente": {"type": "string", "description": "Opcional: documento propio contra el cual responder (si se envía, se usa solo este texto)."},
                 "decimales": {"type": "integer", "description": "Decimales certificados de los cálculos (10 a 600).", "default": 80},
+                "url": {"type": "string", "description": "Opcional: URL pública que se usa como fuente EXTERNA de esta pregunta (se cita con su SHA-256; no entra a la memoria)."},
             },
             "required": ["pregunta"],
+        },
+    },
+    {
+        "name": "omnikernel_memoria",
+        "description": (
+            "Memoria del interlocutor (su fuente primaria de consulta). Acciones: listar · agregar_xlsx_base64 "
+            "(un .xlsx en base64) · agregar_texto · agregar_url · quitar (por id) · guardar (la cifra en "
+            "interlocutor/memoria.vault.json con la llave del servidor). Cada entrada se sella con SHA-256 y la memoria "
+            "con raíz de Merkle. Lo que se agrega aquí es lo único que el interlocutor usa como fuente primaria."
+        ),
+        "annotations": {"title": "Memoria Primaria del Interlocutor", "readOnlyHint": False, "destructiveHint": True,
+                        "idempotentHint": True, "openWorldHint": True},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "accion": {"type": "string", "enum": ["listar", "agregar_xlsx_base64", "agregar_texto", "agregar_url", "quitar", "guardar"]},
+                "nombre": {"type": "string", "description": "Nombre con el que se citará la fuente."},
+                "contenido_base64": {"type": "string", "description": "Archivo .xlsx en base64 (máximo 8 MB)."},
+                "texto": {"type": "string", "description": "Texto a guardar (máximo 2 MB)."},
+                "url": {"type": "string", "description": "URL pública (http/https) cuyo contenido se guarda."},
+                "id": {"type": "string", "description": "Identificador de la entrada a quitar (ver listar)."},
+                "pagina": {"type": "integer", "default": 1},
+            },
+            "required": ["accion"],
         },
     },
     {
@@ -870,10 +931,19 @@ class AdaptadorMCPClaude:
                 },
                 "instructions": (
                     "Conector de evaluación en Caja Cerrada para The Omnikernel v1.0.0 "
-                    "(Works with Claude · Built on Anthropic's MCP). Usa sus 6 herramientas de solo lectura "
-                    "para liquidación exacta en Base-10, blindaje documental anti-inventos, series "
-                    "de sensores con apagones, diagnóstico AST, el interlocutor determinista (cita literal o "
-                    "cálculo, nunca texto inventado) y consulta en vivo de la Raíz de Merkle SHA-256."
+                    "(Works with Claude · Built on Anthropic's MCP). Herramientas: liquidación exacta en Base-10, blindaje "
+                    "documental anti-inventos, series de sensores, diagnóstico AST, Raíz de Merkle SHA-256, y el "
+                    "interlocutor determinista con su memoria.\n"
+                    "PROTOCOLO DEL INTERLOCUTOR (marco personal del usuario): "
+                    "1) Para toda pregunta sobre el marco o sus cálculos, llama a `omnikernel_interlocutor` y transmite su "
+                    "respuesta tal cual, con su cita y su decisión; no completes, corrijas ni redondees valores por tu cuenta. "
+                    "2) Si la decisión es PUENTE_PEDIR_FALTANTE, pide al usuario exactamente lo que lista "
+                    "`solicitar_unicamente`; o, si el usuario lo permite, busca en la web una fuente pública y vuelve a llamar "
+                    "con el parámetro `url`, presentándola como FUENTE EXTERNA. "
+                    "3) Si es SILENCIO, dilo sin rellenar. "
+                    "4) Lo que el usuario quiera conservar como fuente primaria se agrega con `omnikernel_memoria` "
+                    "(un .xlsx va en `agregar_xlsx_base64`). 5) Separa siempre lo que viene del interlocutor de cualquier "
+                    "comentario tuyo."
                 ),
             }
             return {"jsonrpc": "2.0", "id": req_id, "result": res_init}, nuevo_sid
@@ -983,6 +1053,8 @@ class AdaptadorMCPClaude:
                     res = self.motor.evaluar_auditoria_ast(args_tool)
                 elif nom_tool == "omnikernel_interlocutor":
                     res = self.motor.evaluar_interlocutor(args_tool)
+                elif nom_tool == "omnikernel_memoria":
+                    res = self.motor.gestionar_memoria(args_tool)
                 elif nom_tool == "omnikernel_estado_acta_merkle":
                     estado_m = self.notario.estado_merkle_instantaneo()
                     return {
@@ -1680,7 +1752,7 @@ def ejecutar_campana_mcp_claude(host: str = "127.0.0.1", port: int = 0, token_pr
 
         st_tl, j_tl, _, _ = _http_call(mcp_url, "POST", {"jsonrpc": "2.0", "id": "tl-1", "method": "tools/list"}, headers_extra=hdr_sesion)
         herramientas_expuestas = j_tl["result"]["tools"]
-        assert st_tl == 200 and all(t["annotations"]["readOnlyHint"] is True for t in herramientas_expuestas)
+        assert st_tl == 200 and all(t["annotations"]["readOnlyHint"] is True for t in herramientas_expuestas if t["name"] != "omnikernel_memoria")
 
         print("#" * 106)
         print("CONECTOR REMOTO MCP PARA CLAUDE (OAUTH 2.1 PKCE + URL-KEY) + CAJA CERRADA — THE OMNIKERNEL v2.3")
@@ -1787,7 +1859,8 @@ def ejecutar_campana_mcp_claude(host: str = "127.0.0.1", port: int = 0, token_pr
             ({"pregunta": "phi0", "decimales": 80}, "RESPUESTA_DEMOSTRADA"),
             ({"pregunta": "¿Cada cuántos kilómetros se cambia el aceite?",
               "texto_fuente": "El aceite del motor se cambia cada 20,000 kilómetros."}, "RESPUESTA_DEMOSTRADA"),
-            ({"pregunta": "¿Quién ganó el mundial?", "texto_fuente": "El aceite del motor se cambia cada 20,000 kilómetros."}, "SILENCIO"),
+            ({"pregunta": "¿Quién ganó el mundial?", "texto_fuente": "El aceite del motor se cambia cada 20,000 kilómetros."}, "PUENTE_PEDIR_FALTANTE"),
+            ({"pregunta": "calcula el pliegue"}, "PUENTE_PEDIR_FALTANTE"),
         ]
         interlocutor_ok = 0
         for idx_i, (args_i, esperado_i) in enumerate(pruebas_interlocutor):
@@ -1798,6 +1871,26 @@ def ejecutar_campana_mcp_claude(host: str = "127.0.0.1", port: int = 0, token_pr
             dec_i = j_i["result"]["structuredContent"]["resultado"]["cuerpo_certificado"]["decision"]
             assert st_i == 200 and dec_i == esperado_i, (args_i, dec_i)
             interlocutor_ok += 1
+
+        def _memoria(args_m: Dict[str, Any]) -> Dict[str, Any]:
+            st_m2, j_m2, _, _ = _http_call(mcp_url, "POST", {
+                "jsonrpc": "2.0", "id": "memoria", "method": "tools/call",
+                "params": {"name": "omnikernel_memoria", "arguments": args_m},
+            }, headers_extra=hdr_sesion)
+            assert st_m2 == 200 and j_m2["result"]["isError"] is False, j_m2
+            return j_m2["result"]["structuredContent"]["resultado"]
+
+        ficha_m = _memoria({"accion": "agregar_texto", "nombre": "nota_autoprueba.txt",
+                            "texto": "La autoprueba de memoria registra 7 nodos sincronizados."})
+        st_q, j_q, _, _ = _http_call(mcp_url, "POST", {
+            "jsonrpc": "2.0", "id": "interlocutor-memoria", "method": "tools/call",
+            "params": {"name": "omnikernel_interlocutor", "arguments": {"pregunta": "¿Cuántos nodos sincronizados registra la autoprueba de memoria?"}},
+        }, headers_extra=hdr_sesion)
+        cuerpo_q = j_q["result"]["structuredContent"]["resultado"]["cuerpo_certificado"]
+        assert cuerpo_q["decision"] == "RESPUESTA_DEMOSTRADA" and cuerpo_q["nivel_fuente"] == "PRIMARIA_MEMORIA", cuerpo_q
+        assert _memoria({"accion": "quitar", "id": ficha_m["id"]})["quitado"] is True
+        interlocutor_ok += 1
+        pruebas_interlocutor.append(({"memoria": "agregar, consultar y quitar"}, "RESPUESTA_DEMOSTRADA"))
 
         st_est, j_est, _, _ = _http_call(mcp_url, "POST", {
             "jsonrpc": "2.0", "id": "merkle-status", "method": "tools/call",
@@ -1946,6 +2039,12 @@ def main() -> None:
         acta = notario.cerrar_acta_merkle()
         with open(args.ruta_acta, "w", encoding="utf-8") as fh:
             json.dump(acta, fh, indent=2, ensure_ascii=False)
+        it_cierre = motor._interlocutor
+        if it_cierre is not None and it_cierre.memoria.cambios_sin_guardar:
+            try:
+                print(f"🧠 Memoria del interlocutor guardada cifrada: {it_cierre.memoria.guardar()}", flush=True)
+            except PermissionError as exc_mem:
+                print(f"🧠 Memoria del interlocutor no guardada ({exc_mem})", flush=True)
         print(
             f"\n📜 [ACTA SELLADA] Archivo='{args.ruta_acta}' "
             f"| Raíz Merkle={acta['cuerpo_certificado']['raiz_merkle_sesion']} "
