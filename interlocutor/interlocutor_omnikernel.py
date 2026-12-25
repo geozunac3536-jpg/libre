@@ -65,6 +65,7 @@ nunca se guarda en este repositorio.
 
 from dataclasses import fields
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
+from fractions import Fraction
 import json
 import os
 import re
@@ -74,7 +75,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 DIR_AQUI = os.path.dirname(os.path.abspath(__file__))
 DIR_REPO = os.path.dirname(DIR_AQUI)
-VERSION_INTERLOCUTOR = "1.2.0"
+VERSION_INTERLOCUTOR = "1.3.0"
 DECIMALES_POR_OMISION = 80
 DECIMALES_MAXIMOS = 600
 Z_MAXIMO = 400
@@ -143,7 +144,57 @@ def raiz(palabra: str) -> str:
 # Identificadores: letras mayúsculas cortas o claves con dígitos («B», «E11», «Z1», «R4», «55»). Cuentan como
 # términos exactos (sin raíz, distinguiendo mayúsculas). Una sola letra al inicio de la pregunta no cuenta
 # («A qué hora…»).
-PATRON_IDENT = re.compile(r"(?<![\w\-.,/])([A-ZÑ]{1,3}\d{0,4}|[A-Za-z]{0,3}\d+[A-Za-z]?\d*)(?![\w\-.,/%])")
+PATRON_IDENT = re.compile(r"(?<![\w\-.,/])([A-Za-zÑñ]{1,4}_[A-Za-z0-9]{1,6}|[A-ZÑ]{1,3}\d{0,4}|[A-Za-z]{0,3}\d+[A-Za-z]?\d*)(?![\w\-.,/%])")
+# Símbolos griegos (φ, κ, Σ, τ, …): términos exactos aunque vayan pegados a exponentes o subíndices (φ², φ⁻³, Σ_eq).
+PATRON_GRIEGO = re.compile(r"[\u0370-\u03FF]")
+# Nombre latino de cada letra griega (transliteración, no sinónimo): «phi» y «φ» son el mismo término;
+# en minúscula la letra minúscula, con mayúscula inicial la mayúscula («Sigma» → Σ, como en la librería).
+LETRAS_GRIEGAS = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ",
+    "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "omicron": "ο", "pi": "π",
+    "rho": "ρ", "sigma": "σ", "tau": "τ", "upsilon": "υ", "phi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
+}
+
+
+def clave_griega(palabra: str) -> Optional[str]:
+    letra = LETRAS_GRIEGAS.get(palabra.lower())
+    if letra is None:
+        return None
+    return "#" + (letra.upper() if palabra[:1].isupper() and palabra[1:].islower() else letra)
+
+
+# Sinónimos de uso general en español (lista fija). Solo palabras comunes: ningún término propio del marco
+# se renombra ni se iguala con otro. Cada grupo comparte una clave «~primera palabra».
+SINONIMOS = (
+    ("apagar", "detener", "parar", "cancelar", "terminar", "cerrar"),
+    ("encender", "iniciar", "arrancar", "activar", "prender", "abrir", "lanzar"),
+    ("valor", "cifra", "cantidad", "magnitud", "resultado"),
+    ("formula", "expresion", "ecuacion"),
+    ("calcular", "computar", "obtener", "sacar", "evaluar"),
+    ("hoja", "pestana"),
+    ("celda", "casilla"),
+    ("archivo", "documento", "fichero"),
+    ("mostrar", "ver", "ensenar", "desplegar", "listar"),
+    ("cambiar", "modificar", "editar", "actualizar"),
+    ("borrar", "eliminar", "quitar", "suprimir"),
+    ("guardar", "almacenar", "conservar", "respaldar"),
+    ("subir", "cargar", "agregar", "anadir", "incorporar"),
+    ("llave", "clave", "contrasena", "token"),
+    ("error", "fallo", "falla", "problema"),
+    ("pagina", "sitio", "web"),
+    ("pregunta", "consulta"),
+    ("explicar", "describir", "definir"),
+)
+# Formas que cuentan: la palabra exacta y su plural; en los verbos (terminados en -ar, -er, -ir) también su raíz,
+# para que «apago», «apagas» o «apagando» caigan en el mismo grupo. Las raíces de sustantivos no se usan
+# (evita que «cifrada» se confunda con «cifra»).
+MAPA_SINONIMOS: Dict[str, str] = {}
+for _grupo in SINONIMOS:
+    for _p in _grupo:
+        for _forma in (_p, _p + "s", _p + "es"):
+            MAPA_SINONIMOS[_forma] = "~" + _grupo[0]
+        if _p.endswith(("ar", "er", "ir")):
+            MAPA_SINONIMOS["^" + raiz(_p)] = "~" + _grupo[0]
 
 
 def terminos(texto: str, es_pregunta: bool = False) -> List[Tuple[str, str]]:
@@ -155,10 +206,14 @@ def terminos(texto: str, es_pregunta: bool = False) -> List[Tuple[str, str]]:
         t = sin_acentos(w.lower())
         if t in VACIAS_NORMALIZADAS:
             continue
-        r = raiz(t)
+        r = clave_griega(w) or MAPA_SINONIMOS.get(t) or MAPA_SINONIMOS.get("^" + raiz(t)) or raiz(t)
         if r not in claves:
             claves.add(r)
             vistos.append((r, w))
+    for g in PATRON_GRIEGO.findall(texto or ""):
+        if "#" + g not in claves:
+            claves.add("#" + g)
+            vistos.append(("#" + g, g))
     inicio = len(texto or "") - len((texto or "").lstrip(" ¿¡\"'«("))
     for m in PATRON_IDENT.finditer(texto or ""):
         tok = m.group(1)
@@ -169,6 +224,22 @@ def terminos(texto: str, es_pregunta: bool = False) -> List[Tuple[str, str]]:
             claves.add(clave)
             vistos.append((clave, tok))
     return vistos
+
+
+PATRON_FILA = re.compile(r"^([A-Z]+)(\d+)$")
+
+
+def col_numero(col: str) -> int:
+    n = 0
+    for ch in col:
+        n = n * 26 + (ord(ch) - 64)
+    return n
+
+
+def es_seguimiento(pregunta: str) -> bool:
+    """Pregunta de seguimiento: empieza con «y», «e», «ahora» o «con» (después de los signos de apertura)."""
+    p = sin_acentos(pregunta.lower()).lstrip(" ¿¡\"'«(")
+    return p.startswith(("y ", "e ", "ahora ", "con ")) or p in ("y?", "y")
 
 
 def partir_en_fragmentos(texto: str, fuente: str, nivel: str = "CORPUS") -> List[Dict[str, Any]]:
@@ -236,6 +307,9 @@ class InterlocutorOmnikernel:
         self.hojas_merkle: List[str] = []
         self.bitacora: List[Dict[str, Any]] = []
         self._nombre_fuente = "texto_fuente"
+        self._ultimo: Optional[Dict[str, Any]] = None
+        self._formato: Optional[str] = None
+        self._contexto: Optional[Dict[str, Any]] = None
         self.reconstruir()
 
     def reconstruir(self) -> None:
@@ -319,6 +393,25 @@ class InterlocutorOmnikernel:
 
     def _sellar(self, cuerpo: Dict[str, Any]) -> Dict[str, Any]:
         sf = self.ok.SelloForense
+        formato = getattr(self, "_formato", None)
+        if formato and cuerpo.get("respuesta") is not None:
+            from .entregables import codigo_python, entregable
+            base = cuerpo.get("operacion") or cuerpo.get("tipo", "resultado")
+            if formato == "python":
+                codigo = codigo_python(cuerpo["operacion"], cuerpo.get("entrada", {}), cuerpo["decimales"]) \
+                    if cuerpo.get("tipo") == "CALCULO" else None
+                if codigo:
+                    aud = self.ok.CanonAST.auditar_codigo(codigo, "reproducir.py")
+                    cuerpo["entregable"] = {"formato": "python", "nombre": "reproducir_" + re.sub(r"[^A-Za-z0-9]+", "_", base).strip("_").lower() + ".py",
+                                            "contenido": codigo,
+                                            "auditoria_canon_ast": {"total_riesgos_deriva": aud["total_riesgos_deriva"],
+                                                                    "es_limpio_base10": aud["es_limpio_base10"]}}
+                else:
+                    cuerpo["entregable"] = {"formato": "python", "nota": "Solo los cálculos de la librería tienen código; pide csv, json o texto."}
+            else:
+                cuerpo["entregable"] = entregable(formato, cuerpo["respuesta"], base)
+        if getattr(self, "_contexto", None):
+            cuerpo["contexto"] = self._contexto
         hoja = sf.sha256_canonico(cuerpo)  # sin marca de tiempo: misma pregunta → misma hoja
         self.hojas_merkle.append(hoja)
         acta = sf.sellar_acta(cuerpo)
@@ -523,8 +616,21 @@ class InterlocutorOmnikernel:
                   canal: str = "local", nombre_fuente: Optional[str] = None) -> Dict[str, Any]:
         """Un turno completo; queda en la bitácora (las últimas BITACORA_MAXIMA) con su canal."""
         self._nombre_fuente = nombre_fuente or "texto_fuente"
+        from .entregables import separar_formato
+        pregunta, self._formato = separar_formato((pregunta or "").strip())
+        self._contexto = None
+        if not texto_fuente and not url and self._ultimo and es_seguimiento(pregunta):
+            resuelta, regla = self._resolver_seguimiento(pregunta)
+            if resuelta:
+                self._contexto = {"pregunta_anterior": self._ultimo["pregunta"], "regla": regla, "pregunta_resuelta": resuelta}
+                pregunta = resuelta
         acta = self._responder_nucleo(pregunta, texto_fuente, decimales, url)
+        self._formato, self._contexto = None, None
         c = acta["cuerpo_certificado"]
+        if c.get("decision") in ("RESPUESTA_DEMOSTRADA", "EXTRAPOLADO_CON_RESERVA_EXPRESA"):
+            celdas = [(h["hoja"], h["celda"]) for h in c["respuesta"]] if c.get("tipo") == "CELDA_XLSX" else \
+                ([tuple(c["celda_inicial"])] if c.get("tipo") == "DEDUCCION_XLSX" else [])
+            self._ultimo = {"pregunta": c.get("pregunta"), "tipo": c.get("tipo"), "celdas": celdas}
         self.bitacora.append({
             "turno": acta["turno"], "canal": canal, "hora": acta["sello_forense"]["timestamp"],
             "pregunta": c.get("pregunta"), "decision": c.get("decision"), "tipo": c.get("tipo"),
@@ -534,6 +640,94 @@ class InterlocutorOmnikernel:
         del self.bitacora[:-BITACORA_MAXIMA]
         return acta
 
+    # ---------- seguimiento del tema (reglas explícitas)
+    def _resolver_seguimiento(self, p: str) -> Tuple[Optional[str], Optional[str]]:
+        u = self._ultimo
+        asignaciones = re.findall(r"\b([A-Za-z_]{1,8})\s*=\s*([+-]?\d+(?:\.\d+)?)", p)
+        if u["tipo"] == "CALCULO" and asignaciones:
+            nueva = u["pregunta"]
+            for nombre, valor in asignaciones:
+                nueva, n = re.subn(r"(\b" + re.escape(nombre) + r"\s*=\s*)[+-]?\d+(?:\.\d+)?", lambda m: m.group(1) + valor,
+                                   nueva, count=1, flags=re.IGNORECASE)
+                if not n:
+                    return None, None
+            return nueva, "mismo cálculo de la pregunta anterior con el parámetro nuevo"
+        if u["tipo"] in ("CELDA_XLSX", "DEDUCCION_XLSX") and u["celdas"]:
+            hoja_prev, ref_prev = u["celdas"][0]
+            pl = sin_acentos(p.lower())
+            m = re.search(r"\bhoja\s+([A-Za-z0-9_.\-]+)", p, flags=re.IGNORECASE)
+            if m:
+                return f"{m.group(1)}!{ref_prev}", "misma celda de la pregunta anterior, en otra hoja"
+            refs = re.findall(r"(?<![!A-Za-z0-9_'])([A-Z]{1,3}\d{1,7})(?![A-Za-z0-9_])", p)
+            if refs:
+                return " ".join(f"'{hoja_prev}'!{r}" for r in refs), "misma hoja de la pregunta anterior, otra celda"
+            if re.search(r"\b(formula|deduc|cadena|sale|obtiene)", pl):
+                return f"cadena de '{hoja_prev}'!{ref_prev}", "deducción de la celda de la pregunta anterior"
+            return None, None
+        if u["tipo"] == "CONSULTA_DOCUMENTAL" and terminos(p, es_pregunta=True):
+            return f"{u['pregunta']} {p}", "términos de la pregunta anterior más los nuevos"
+        return None, None
+
+    # ---------- deducción escrita en los .xlsx
+    def _deduccion(self, pregunta: str) -> Optional[Dict[str, Any]]:
+        from .deduccion import cadena
+        pl = sin_acentos(pregunta.lower())
+        if not re.search(r"\b(deduc\w*|cadena|de donde sale|como se obtiene)\b", pl) or not self.libros:
+            return None
+        objetivo = None
+        cel = self._celdas(pregunta)
+        if cel and cel["halladas"]:
+            h = cel["halladas"][0]
+            objetivo = (h["archivo"], h["hoja"], h["celda"])
+        elif cel and cel["faltan"]:
+            return {"faltan": cel["faltan"]}
+        else:
+            # Regla: la fila con más términos de la pregunta; empate → la de mayor «pureza» (en alguna de sus celdas
+            # de texto, la fracción de términos que son de la pregunta: «φ (phi)» = 1/1); empate → la que tiene
+            # fórmula; empate → la que define el valor en su propia hoja (sin referencias a otras hojas); empate → la
+            # primera que aparece. Se devuelven también las demás filas candidatas para elegir otra.
+            limpia = re.sub(r"\b(deduc\w*|cadena|de d[oó]nde sale|c[oó]mo se obtiene)\b", " ", pregunta, flags=re.IGNORECASE)
+            tq = terminos(limpia, es_pregunta=True)
+            libros = {n: lb for n, _, lb, _ in self.libros}
+            candidatos = []
+            for idx, f in enumerate(x for x in self.fragmentos if "hoja" in x):
+                rf = {r for r, _ in terminos(f["texto"])}
+                claves_comunes = {r for r, _ in tq if r in rf}
+                comunes = len(claves_comunes)
+                if not comunes:
+                    continue
+                archivo = f["fuente"].split(" · ")[0]
+                celdas_fila = libros[archivo][f["hoja"]]
+                refs = sorted((r for r in celdas_fila if PATRON_FILA.match(r) and int(PATRON_FILA.match(r).group(2)) == f["n"]),
+                              key=lambda r: col_numero(PATRON_FILA.match(r).group(1)))
+                con_formula = [r for r in refs if celdas_fila[r][1]]
+                local = bool(con_formula) and "!" not in (celdas_fila[con_formula[0]][1] or "")
+                pureza = Fraction(0)
+                for r in refs:
+                    v, fo = celdas_fila[r]
+                    if v and not fo:
+                        tc = {k for k, _ in terminos(v)}
+                        if tc:
+                            pureza = max(pureza, Fraction(len(tc & claves_comunes), len(tc)))
+                clave = (comunes, pureza, bool(con_formula), local, -idx)
+                candidatos.append((clave, (archivo, f["hoja"], (con_formula or refs)[0])))
+            if not candidatos:
+                return {"faltan": [w for _, w in tq] or ["celda (Hoja!E11) o término de una hoja"]}
+            candidatos.sort(key=lambda c: c[0], reverse=True)
+            objetivo = candidatos[0][1]
+            otras: List[str] = []
+            for _, (_, h, r) in candidatos[1:]:
+                etiqueta = f"'{h}'!{r}"
+                if (h, r) != objetivo[1:] and etiqueta not in otras:
+                    otras.append(etiqueta)
+                if len(otras) == 5:
+                    break
+        archivo, hoja, ref = objetivo
+        nombre, sha, libro, nivel = next(x for x in self.libros if x[0] == archivo)
+        r = cadena(libro, hoja, ref)
+        return {"archivo": archivo, "sha256": sha, "nivel": nivel, "hoja": hoja, "ref": ref,
+                "otras_candidatas": locals().get("otras", []), **r}
+
     def _responder_nucleo(self, pregunta: str, texto_fuente: Optional[str], decimales: int,
                           url: Optional[str]) -> Dict[str, Any]:
         decimales = max(10, min(DECIMALES_MAXIMOS, int(decimales)))
@@ -542,6 +736,27 @@ class InterlocutorOmnikernel:
 
         if pregunta.lower() in ("ayuda", "help", "?"):
             return self._sellar({**base, "tipo": "AYUDA", "decision": "RESPUESTA_DEMOSTRADA", "respuesta": AYUDA})
+
+        # 0) deducción escrita en los .xlsx (cadena de fórmulas)
+        if not texto_fuente and not url:
+            ded = self._deduccion(pregunta)
+            if ded is not None:
+                if "faltan" in ded:
+                    ver = self._compuerta("DEDUCCION", Decimal(1), Decimal(1), -1, "", "", ded["faltan"], decimales)
+                    return self._sellar({**base, "tipo": "DEDUCCION_XLSX", "decision": ver["decision"], "veredicto": ver,
+                                         "respuesta": None, "solicitar_unicamente": ded["faltan"]})
+                texto = "\n".join(ded["lineas"])
+                ver = self._compuerta("DEDUCCION", Decimal(1), Decimal(1), 1, texto, texto, None, decimales)
+                cuerpo = {**base, "tipo": "DEDUCCION_XLSX", "decision": ver["decision"], "veredicto": ver,
+                          "respuesta": ded["lineas"], "nivel_fuente": ded["nivel"], "celda_inicial": [ded["hoja"], ded["ref"]],
+                          "cita": f"{ded['archivo']} · {ded['hoja']}!{ded['ref']}", "sha256_archivo": ded["sha256"],
+                          "celdas_recorridas": ded["celdas"],
+                          "nota": "Cadena literal del libro: valor guardado, fórmula y rótulo de cada celda; no se recalcula."}
+                if ded.get("otras_candidatas"):
+                    cuerpo["otras_filas_candidatas"] = [f"cadena de {x}" for x in ded["otras_candidatas"]]
+                if ded["continua_desde"]:
+                    cuerpo["continua"] = {"pendientes": ded["pendientes"], "pedir": f"cadena de {ded['continua_desde']}"}
+                return self._sellar(cuerpo)
 
         # 1) celdas exactas de la memoria
         if not texto_fuente and not url:
@@ -641,7 +856,10 @@ AYUDA = (
     "'radial x=2' · 'lbcu Q=0.5 Sigma=0.8 tau=1' (con kappa, kappa_dinamica y verificar) · 'forma x=0.5' · "
     "'derivada x=0.5' · 'nivel x=0.5' · 'velocidad maxima' · 'tanh x=2' · 'pow base=2 exp=0.5' · "
     "'malla (0.38, 0.61, 0.23); (…)' · 'autodiagnostico'. Una operación por pregunta. Decimales: 10 a 600 (por omisión 80). "
-    "Fuente externa para una pregunta: parámetro url. Para la memoria: agregar .xlsx, .txt/.md, texto o URL."
+    "Fuente externa para una pregunta: parámetro url. Para la memoria: agregar .xlsx, .txt/.md, texto o URL. "
+    "Deducción escrita en tus .xlsx: '¿cómo se deduce φ?' o 'cadena de 03!E11'. Seguimiento: '¿y E12?', "
+    "'¿y en la hoja 16?', '¿y su fórmula?', '¿y con z=2?'. Entregables: termina con 'como python', 'en csv', "
+    "'en json' o 'en texto'."
 )
 
 
