@@ -25,10 +25,13 @@ En tu repositorio entra a **Settings → Secrets and variables → Actions → N
 
 ## Interlocutor Omnikernel (en paralelo al conector)
 
-La carpeta [`interlocutor/`](interlocutor/README.md) agrega una conversación determinista que opera solo con
-`the_omnikernel`: responde con el fragmento literal del corpus y su cita, o con un cálculo de la librería, y deja que
-`EVetoGate` decida entre respuesta, reserva expresa, pedir lo que falta o silencio. Cada turno queda sellado con SHA-256
-y raíz de Merkle. En Claude aparece como la sexta herramienta, `omnikernel_interlocutor`.
+La carpeta [`interlocutor/`](interlocutor/README.md) agrega un asistente determinista que opera solo con
+`the_omnikernel` y responde desde **tu memoria** (archivos `.xlsx`, textos y fuentes que tú le des, guardados cifrados).
+Cita literal con su fuente (archivo · hoja · fila o celda) o calcula con la librería; si le falta algo, pide solo eso,
+y puede usar una URL pública como fuente externa marcada aparte. `EVetoGate` decide cada salida y cada turno queda
+sellado con SHA-256 y raíz de Merkle. En Claude aparece como `omnikernel_interlocutor` y `omnikernel_memoria`.
+
+Secret opcional: `OMNIKERNEL_MEMORIA_KEY` (llave de la memoria; si no existe, se usa `OMNIKERNEL_VAULT_KEY`).
 
 ## Cómo conectar Claude a este conector
 

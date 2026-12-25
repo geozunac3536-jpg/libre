@@ -16,6 +16,14 @@ on:
         options:
           - servir_con_tunel_claude
           - solo_autoprueba_120_llamadas
+      guardar_memoria_en_repo:
+        description: "Al cerrar, subir al repositorio la memoria cifrada del interlocutor (interlocutor/memoria.vault.json)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
 
 jobs:
   ventanilla_mcp_claude:
@@ -33,6 +41,7 @@ jobs:
       - name: 3. Autoverificacion criptografica en RAM (120 llamadas + 6 bloqueos)
         env:
           OMNIKERNEL_VAULT_KEY: ${{ secrets.OMNIKERNEL_VAULT_KEY }}
+          OMNIKERNEL_MEMORIA_KEY: ${{ secrets.OMNIKERNEL_MEMORIA_KEY }}
         run: python -u servidor_mcp_caja_cerrada.py --modo demo
 
       - name: 3b. Pruebas deterministas del Interlocutor Omnikernel
@@ -45,6 +54,7 @@ jobs:
         env:
           OMNIKERNEL_VAULT_KEY: ${{ secrets.OMNIKERNEL_VAULT_KEY }}
           OMNIKERNEL_MCP_TOKEN: ${{ secrets.OMNIKERNEL_MCP_TOKEN }}
+          OMNIKERNEL_MEMORIA_KEY: ${{ secrets.OMNIKERNEL_MEMORIA_KEY }}
         run: |
           python -u servidor_mcp_caja_cerrada.py \
             --modo servir \
@@ -61,3 +71,24 @@ jobs:
           name: acta-forense-merkle-claude-${{ github.run_id }}
           path: acta_cierre_mcp_claude.json
           retention-days: 30
+
+      - name: 6. Resguardar memoria cifrada del interlocutor como artefacto
+        if: always() && hashFiles('interlocutor/memoria.vault.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: memoria-interlocutor-cifrada-${{ github.run_id }}
+          path: interlocutor/memoria.vault.json
+          retention-days: 30
+
+      - name: 7. Subir la memoria cifrada al repositorio (opcional)
+        if: always() && inputs.guardar_memoria_en_repo && hashFiles('interlocutor/memoria.vault.json') != ''
+        run: |
+          git config user.name "omnikernel-memoria[bot]"
+          git config user.email "omnikernel-memoria@users.noreply.github.com"
+          git add interlocutor/memoria.vault.json
+          if git diff --cached --quiet; then
+            echo "La memoria no cambió."
+          else
+            git commit -m "Memoria cifrada del interlocutor (corrida ${{ github.run_id }})"
+            git push
+          fi
