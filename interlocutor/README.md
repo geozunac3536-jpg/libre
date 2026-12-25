@@ -32,7 +32,12 @@ la hora: la misma pregunta con la misma memoria da siempre la misma hoja.
 2. **Texto del turno:** `texto_fuente` de una pregunta; vale solo para esa pregunta.
 3. **Fuente externa:** `url` de una pregunta; se cita aparte y no entra a la memoria salvo que la agregues.
 
-Los archivos de `interlocutor/corpus/` (vacía por omisión) se leen después de la memoria.
+**Carpeta del repositorio `interlocutor/corpus/`:** ahí puedes poner `.xlsx`, `.txt` y `.md` con un commit. Se leen al
+arrancar el servidor, después de la memoria, y se citan como `PRIMARIA_REPOSITORIO` (con consulta de celdas en los
+`.xlsx`). El repositorio es público: pon ahí solo lo que ya sea público. Lo privado va en la memoria cifrada.
+Trae los dos Compendios v8.2 publicados en Zenodo (10.5281/zenodo.25174828): el original (SHA-256
+`e927a396f918cde1d5ecb09b31af1d62fe87fc10ff07805f29abef3e89bb48e7`) y el determinista (SHA-256
+`407ab85ce39ba193a9073a9cf24567340768a1408684a0d15bc346927f85e663`).
 
 ## Reglas (enteros y Decimal; sin azar ni estadística)
 
