@@ -1,0 +1,4 @@
+# El paquete en claro nunca se sube: solo la bóveda cifrada.
+*.whl
+__pycache__/
+acta_cierre_mcp_claude.json

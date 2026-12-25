@@ -35,6 +35,11 @@ jobs:
           OMNIKERNEL_VAULT_KEY: ${{ secrets.OMNIKERNEL_VAULT_KEY }}
         run: python -u servidor_mcp_caja_cerrada.py --modo demo
 
+      - name: 3b. Pruebas deterministas del Interlocutor Omnikernel
+        env:
+          OMNIKERNEL_VAULT_KEY: ${{ secrets.OMNIKERNEL_VAULT_KEY }}
+        run: python -u -m unittest interlocutor.pruebas_interlocutor -v
+
       - name: 4. Abrir Conector Remoto HTTPS /mcp para Claude
         if: ${{ inputs.modo_ejecucion == 'servir_con_tunel_claude' }}
         env:
