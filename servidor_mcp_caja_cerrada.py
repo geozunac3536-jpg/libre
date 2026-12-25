@@ -1782,6 +1782,10 @@ def iniciar_tunel_cloudflared_opcional(port: int) -> Tuple[Optional[subprocess.P
 # ==============================================================================
 
 def ejecutar_campana_mcp_claude(host: str = "127.0.0.1", port: int = 0, token_prueba: str = "CLAUDE_EVAL_2026") -> Dict[str, Any]:
+    # La autoprueba agrega y quita una nota de memoria: se hace en una memoria temporal, nunca en la real
+    # (ni en disco ni en la rama `memoria` de GitHub).
+    os.environ["OMNIKERNEL_MEMORIA_RUTA"] = os.path.join(tempfile.mkdtemp(prefix="ok_memoria_demo_"), "memoria.vault.json")
+    os.environ.pop("OMNIKERNEL_GITHUB_TOKEN", None)
     mod_omni, meta_whl = asegurar_the_omnikernel()
     motor = MotorCajaCerrada(mod_omni, tope_partidas_demo=1500)
     notario = NotarioSesionMerkle(mod_omni, meta_whl, bitacora_vivo=False)

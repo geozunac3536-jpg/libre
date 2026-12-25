@@ -316,5 +316,50 @@ class PruebasAdjuntosYSesion(unittest.TestCase):
         self.assertEqual(llamadas[-1], ("PUT", "/repos/o/r/contents/interlocutor/memoria.vault.json"))
 
 
+class PruebasOperacionesDeLaLibreria(unittest.TestCase):
+    """Cada operación del interlocutor contra la llamada directa a the_omnikernel, cifra por cifra."""
+
+    def setUp(self):
+        self.it = nuevo()
+        self.k = self.it.kernel(60)
+
+    def r(self, q):
+        c = self.it.responder(q, decimales=60)["cuerpo_certificado"]
+        self.assertEqual(c["decision"], "RESPUESTA_DEMOSTRADA", q)
+        return c["respuesta"]
+
+    def test_perfil_de_acoplamiento(self):
+        p, cert = self.k.perfil, lambda v: MOD.certificar_decimales(v, 60)
+        self.assertEqual(self.r("forma x=0.5")["f"], cert(p.funcion_forma_decimal(Decimal("0.5"))))
+        self.assertEqual(self.r("derivada x=0.95")["dLI_dx"], cert(p.derivada_acoplamiento_decimal(Decimal("0.95"))))
+        self.assertEqual(self.r("nivel x=1.2")["LI"], cert(p.nivel_acoplamiento_decimal(Decimal("1.2"))))
+        v = self.r("velocidad maxima")
+        self.assertEqual((v["velocidad_maxima_propagacion"], v["frecuencia_actualizacion"]),
+                         (cert(p.velocidad_maxima_propagacion()), cert(p.frecuencia_actualizacion())))
+
+    def test_lbcu_completa(self):
+        b, cert = MOD.LBCU(Decimal("0.5"), Decimal("0.8"), Decimal("1")), lambda v: MOD.certificar_decimales(v, 60)
+        r = self.r("lbcu Q=0.5 Sigma=0.8 tau=1")
+        self.assertEqual((r["kappa"], r["kappa_dinamica"], r["verificar"]), (cert(b.kappa()), cert(b.kappa_dinamica()), b.verificar()))
+
+    def test_tanh_pow_y_malla(self):
+        cert = lambda v: MOD.certificar_decimales(v, 60)
+        self.assertEqual(self.r("tanh x=2")["tanh"], cert(MOD.tanh_decimal(Decimal(2))))
+        self.assertEqual(self.r("pow base=2 exp=0.5")["pow"], cert(MOD.pow_decimal(Decimal(2), Decimal("0.5"))))
+        m = self.r("malla (0.5, 0.5, 0.25); (1, 1, 0.5)")
+        d = self.k.solver.evaluar_malla("Malla del usuario", [(Decimal("0.5"), Decimal("0.5"), Decimal("0.25")), (Decimal(1), Decimal(1), Decimal("0.5"))])
+        self.assertEqual(m, d.a_dict(60))
+        self.assertEqual(m["nodos_sincronizados"], "1/2")
+
+    def test_operaciones_nuevas_sin_parametros_piden_lo_que_falta(self):
+        for q, falta in (("calcula la forma", ["x"]), ("calcula pow", ["base", "exp"]), ("calcula la malla", ["nodos (Q, Sigma, exigencia)"])):
+            with self.subTest(q=q):
+                c = nuevo().responder(q)["cuerpo_certificado"]
+                self.assertEqual((c["decision"], c["solicitar_unicamente"]), ("PUENTE_PEDIR_FALTANTE", falta))
+
+    def test_pregunta_normal_con_palabra_nivel_no_es_calculo(self):
+        self.assertEqual(nuevo().responder("¿Qué nivel de aceite lleva el motor?")["cuerpo_certificado"]["tipo"], "CONSULTA_DOCUMENTAL")
+
+
 if __name__ == "__main__":
     unittest.main()
