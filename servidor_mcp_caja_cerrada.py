@@ -530,6 +530,7 @@ class MotorCajaCerrada:
         self.tope_partidas_demo = max(50, int(tope_partidas_demo))
         self._lock_ctx = threading.Lock()
         self.kernel = mod_omni.TheOmnikernel(decimales=250, pasos_horizonte=180)
+        self._interlocutor: Any = None
 
     def evaluar_liquidacion_base10(self, data: Dict[str, Any]) -> Dict[str, Any]:
         decimales = max(34, min(600, int(data.get("decimales", 250))))
@@ -630,6 +631,32 @@ class MotorCajaCerrada:
         umbral = data.get("umbral_critico", None)
         with self._lock_ctx:
             return self.kernel.edge.evaluar_serie(id_s, vals, umbral_critico=umbral)
+
+    def evaluar_interlocutor(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Interlocutor determinista (carpeta `interlocutor/`): cita literal del corpus o cálculo de la librería,
+        decidido por EVetoGate y sellado por turno con SHA-256 y raíz de Merkle de la conversación."""
+        pregunta = str(data.get("pregunta", ""))
+        texto_fuente = data.get("texto_fuente")
+        if not pregunta.strip():
+            raise ValueError("Falta la pregunta.")
+        if len(pregunta) > 4000:
+            raise ValueError("Pregunta excede 4,000 caracteres.")
+        if texto_fuente is not None and len(str(texto_fuente)) > 250_000:
+            raise ValueError("texto_fuente excede 250 KB.")
+        decimales = max(10, min(600, int(data.get("decimales", 80))))
+        with self._lock_ctx:
+            if self._interlocutor is None:
+                dir_repo = os.path.dirname(os.path.abspath(__file__))
+                if dir_repo not in sys.path:
+                    sys.path.insert(0, dir_repo)
+                from interlocutor.interlocutor_omnikernel import InterlocutorOmnikernel
+                self._interlocutor = InterlocutorOmnikernel(
+                    self.mod_omni, [os.path.join(dir_repo, "interlocutor", "corpus"), os.path.join(dir_repo, "README.md")]
+                )
+            acta = self._interlocutor.responder(pregunta, str(texto_fuente) if texto_fuente else None, decimales)
+            getcontext().prec = self.kernel.prec_interna
+            getcontext().rounding = ROUND_HALF_EVEN
+        return acta
 
     def evaluar_auditoria_ast(self, data: Dict[str, Any]) -> Dict[str, Any]:
         nombre = str(data.get("nombre_archivo", "script_cliente.py"))
@@ -755,6 +782,27 @@ CATALOGO_HERRAMIENTAS_MCP: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "omnikernel_interlocutor",
+        "description": (
+            "Interlocutor determinista que opera solo con The Omnikernel. Recibe una pregunta en texto libre y "
+            "devuelve el fragmento LITERAL del corpus (o del texto_fuente que envíes) que más términos comparte, "
+            "con su cita; o ejecuta un cálculo de la librería ('phi0', 'constantes', 'A*(Z=26)', 'h(LI=0.5)', "
+            "'pliegue z=1.5', 'poligono N=360', 'lbcu Q=0.5 Sigma=0.8 tau=1'). No redacta ni opina: EVetoGate "
+            "decide RESPUESTA_DEMOSTRADA, EXTRAPOLADO_CON_RESERVA_EXPRESA, PUENTE_PEDIR_FALTANTE (lista lo que "
+            "falta) o SILENCIO, y cada turno se sella con SHA-256 y raíz de Merkle."
+        ),
+        "annotations": {"title": "Interlocutor Determinista Omnikernel", **ANOTACIONES_SOLO_LECTURA},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pregunta": {"type": "string", "description": "Pregunta en texto libre o instrucción de cálculo ('ayuda' lista las instrucciones)."},
+                "texto_fuente": {"type": "string", "description": "Opcional: documento propio contra el cual responder (si se envía, se usa solo este texto)."},
+                "decimales": {"type": "integer", "description": "Decimales certificados de los cálculos (10 a 600).", "default": 80},
+            },
+            "required": ["pregunta"],
+        },
+    },
+    {
         "name": "omnikernel_estado_acta_merkle",
         "description": (
             "Devuelve el estado criptográfico acumulado de la sesión de evaluación en Caja Cerrada: "
@@ -822,9 +870,10 @@ class AdaptadorMCPClaude:
                 },
                 "instructions": (
                     "Conector de evaluación en Caja Cerrada para The Omnikernel v1.0.0 "
-                    "(Works with Claude · Built on Anthropic's MCP). Usa sus 5 herramientas de solo lectura "
+                    "(Works with Claude · Built on Anthropic's MCP). Usa sus 6 herramientas de solo lectura "
                     "para liquidación exacta en Base-10, blindaje documental anti-inventos, series "
-                    "de sensores con apagones, diagnóstico AST y consulta en vivo de la Raíz de Merkle SHA-256."
+                    "de sensores con apagones, diagnóstico AST, el interlocutor determinista (cita literal o "
+                    "cálculo, nunca texto inventado) y consulta en vivo de la Raíz de Merkle SHA-256."
                 ),
             }
             return {"jsonrpc": "2.0", "id": req_id, "result": res_init}, nuevo_sid
@@ -932,6 +981,8 @@ class AdaptadorMCPClaude:
                     res = self.motor.evaluar_telemetria_edge(args_tool)
                 elif nom_tool == "omnikernel_auditar_codigo_ast":
                     res = self.motor.evaluar_auditoria_ast(args_tool)
+                elif nom_tool == "omnikernel_interlocutor":
+                    res = self.motor.evaluar_interlocutor(args_tool)
                 elif nom_tool == "omnikernel_estado_acta_merkle":
                     estado_m = self.notario.estado_merkle_instantaneo()
                     return {
@@ -1732,6 +1783,22 @@ def ejecutar_campana_mcp_claude(host: str = "127.0.0.1", port: int = 0, token_pr
             if st_m == 200 and j_m["result"].get("isError") is True:
                 intrusiones_bloqueadas += 1
 
+        pruebas_interlocutor = [
+            ({"pregunta": "phi0", "decimales": 80}, "RESPUESTA_DEMOSTRADA"),
+            ({"pregunta": "¿Cada cuántos kilómetros se cambia el aceite?",
+              "texto_fuente": "El aceite del motor se cambia cada 20,000 kilómetros."}, "RESPUESTA_DEMOSTRADA"),
+            ({"pregunta": "¿Quién ganó el mundial?", "texto_fuente": "El aceite del motor se cambia cada 20,000 kilómetros."}, "SILENCIO"),
+        ]
+        interlocutor_ok = 0
+        for idx_i, (args_i, esperado_i) in enumerate(pruebas_interlocutor):
+            st_i, j_i, _, _ = _http_call(mcp_url, "POST", {
+                "jsonrpc": "2.0", "id": f"interlocutor-{idx_i}", "method": "tools/call",
+                "params": {"name": "omnikernel_interlocutor", "arguments": args_i},
+            }, headers_extra=hdr_sesion)
+            dec_i = j_i["result"]["structuredContent"]["resultado"]["cuerpo_certificado"]["decision"]
+            assert st_i == 200 and dec_i == esperado_i, (args_i, dec_i)
+            interlocutor_ok += 1
+
         st_est, j_est, _, _ = _http_call(mcp_url, "POST", {
             "jsonrpc": "2.0", "id": "merkle-status", "method": "tools/call",
             "params": {"name": "omnikernel_estado_acta_merkle", "arguments": {}},
@@ -1746,6 +1813,7 @@ def ejecutar_campana_mcp_claude(host: str = "127.0.0.1", port: int = 0, token_pr
         ok_calls = sum(1 for r in interacciones_mcp if r["http_status"] == 200 and not r["is_error"])
         print(f"  • Llamadas MCP `tools/call` exitosas      : {ok_calls}/{len(interacciones_mcp)} (8 hilos en {dur_lote_ms:.2f} ms)")
         print(f"  • Ataques de extracción bloqueados        : {intrusiones_bloqueadas}/6 (3 HTTP 403 + 3 MCP isError=True · 0 fugas)")
+        print(f"  • Interlocutor determinista               : {interlocutor_ok}/{len(pruebas_interlocutor)} veredictos esperados")
         print(f"  • Raíz de Merkle consultada desde Claude  : {estado_merkle_claude['raiz_merkle_parcial_sha256']}")
         print(f"  • Sello SHA-256 del Acta Final MCP        : {acta_merkle['sello_forense']['sha256_cuerpo_canonico']}")
         return acta_merkle

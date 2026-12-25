@@ -22,3 +22,21 @@ En tu repositorio entra a **Settings → Secrets and variables → Actions → N
 2. Abre el paso **4. Abrir Conector Remoto HTTPS /mcp para Claude** y copia la línea `URL PÚBLICA PARA CLAUDE APP / WEB : https://....trycloudflare.com/mcp` (también aparece en el resumen de la corrida).
 3. Registra o actualiza esa URL en Claude con tu `OMNIKERNEL_MCP_TOKEN`. Ya puedes cerrar Chrome y conversar desde la app móvil de Claude.
 4. Para apagar la ventanilla al instante (*Kill-Switch*), pulsa **Cancel workflow** en GitHub Actions y descarga el artefacto `acta-forense-merkle-claude-...`.
+
+## Interlocutor Omnikernel (en paralelo al conector)
+
+La carpeta [`interlocutor/`](interlocutor/README.md) agrega una conversación determinista que opera solo con
+`the_omnikernel`: responde con el fragmento literal del corpus y su cita, o con un cálculo de la librería, y deja que
+`EVetoGate` decida entre respuesta, reserva expresa, pedir lo que falta o silencio. Cada turno queda sellado con SHA-256
+y raíz de Merkle. En Claude aparece como la sexta herramienta, `omnikernel_interlocutor`.
+
+## Cómo conectar Claude a este conector
+
+1. Enciende la ventanilla (sección anterior) y copia la URL `https://....trycloudflare.com/mcp` de la corrida.
+2. En Claude (web), abre **Plugins** (`claude.ai/plugins`; en algunas cuentas **Customize › Connectors**) → **Add** → **Add custom connector**.
+3. Pega la URL que termina en `/mcp` y pulsa **Connect**. Se abre la pantalla de autorización del conector: escribe tu `OMNIKERNEL_MCP_TOKEN`.
+4. En el chat, activa el conector en el menú **+** (Plugins o Connectors). La conexión pasa también a la app móvil.
+
+La URL `trycloudflare.com` cambia en cada corrida y deja de existir cuando termina el workflow: cada vez que la
+enciendas, actualiza la URL del conector en Claude. Para una URL fija, despliega con `render.yaml` o el `Dockerfile`.
+Prefiere el flujo de autorización (paso 3) a la URL con la llave dentro (`/mcp/<TOKEN>`), que deja el token guardado en la URL.
