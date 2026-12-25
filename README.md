@@ -33,6 +33,30 @@ sellado con SHA-256 y raíz de Merkle. En Claude aparece como `omnikernel_interl
 
 Secret opcional: `OMNIKERNEL_MEMORIA_KEY` (llave de la memoria; si no existe, se usa `OMNIKERNEL_VAULT_KEY`).
 
+## Si no conoces tus Secrets: rehacer las llaves desde Colab
+
+GitHub no deja leer el valor de un Secret, pero sí reemplazarlo. `herramientas/rehacer_llaves_colab.py`:
+
+- genera llaves nuevas;
+- vuelve a cifrar tu `.whl` en la bóveda y comprueba que el conector la abre;
+- guarda las llaves en tu Drive;
+- sube la bóveda y reemplaza los Secrets con tu token de GitHub.
+
+Celda de Colab:
+
+```
+!git clone -q https://github.com/geozunac3536-jpg/libre /content/libre
+%run /content/libre/herramientas/rehacer_llaves_colab.py
+```
+
+Permisos del token *fine-grained*, solo para `libre`:
+
+- **Contents: Read and write** (obligatorio).
+- **Secrets: Read and write** (para reemplazarlos por ti).
+- **Actions: Read and write** (para encender el workflow por ti).
+
+Sin los opcionales, el script te dice qué pegar y dónde.
+
 ## Servidor permanente (sin correr el workflow)
 
 El workflow sirve para encender la ventanilla un rato. Para tenerla siempre disponible, despliega el `Dockerfile`
