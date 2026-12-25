@@ -12,7 +12,7 @@ aparece como dos herramientas: `omnikernel_interlocutor` y `omnikernel_memoria`.
 |---|---|
 | Una celda: `03!F11`, `'03_Invariantes_y_Kappa_80d'!E11` | El valor tal como está guardado en el `.xlsx` de la memoria (todas sus cifras) y su fórmula |
 | Una pregunta en texto libre | La fila o el fragmento **literal** de la memoria que más términos comparte, con su cita (archivo · hoja · fila) |
-| Un cálculo: `phi0`, `constantes`, `A*(Z=26)`, `h(LI=0.5)`, `H(LI=0.5)`, `fragilidad(LI=0.5)`, `pliegue z=1.5`, `radial x=2`, `poligono N=360`, `lbcu Q=0.5 Sigma=0.8 tau=1`, `autodiagnostico` | El valor que da la librería, con `certificar_decimales` (10 a 600 decimales; 80 por omisión) |
+| Un cálculo (una operación por pregunta): `phi0`, `constantes`, `A*(Z=26)`, `h(LI=0.5)`, `H(LI=0.5)`, `fragilidad(LI=0.5)`, `pliegue z=1.5`, `radial x=2`, `poligono N=360`, `lbcu Q=0.5 Sigma=0.8 tau=1` (con `kappa`, `kappa_dinamica` y `verificar`), `forma x=0.5`, `derivada x=0.5`, `nivel x=0.5`, `velocidad maxima`, `tanh x=2`, `pow base=2 exp=0.5`, `malla (0.5, 0.5, 0.25); (1, 1, 0.5)`, `autodiagnostico` | El valor que da la librería, con `certificar_decimales` (10 a 600 decimales; 80 por omisión) |
 | Una pregunta con `url` | El fragmento literal de esa página o `.xlsx` público, marcado **FUENTE EXTERNA**, con URL y SHA-256 |
 
 La compuerta de la librería (`EVetoGate.juzgar` con `EscudoDocumental`) decide cada salida:

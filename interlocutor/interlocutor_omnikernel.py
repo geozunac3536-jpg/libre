@@ -378,7 +378,42 @@ class InterlocutorOmnikernel:
             b = self.ok.LBCU(num(m.group(1)), num(m.group(2)), num(m.group(3) or "1"))
             return {"operacion": "LBCU", "entrada": {"Q": m.group(1), "Sigma": m.group(2), "tauC": m.group(3) or "1"},
                     "resultado": {"phi_norm": self.cert(b.phi_norm, decimales), "estado": b.clasificar_cero(),
-                                  "Re_TCDS": self.cert(b.re_tcds(), decimales)}}
+                                  "Re_TCDS": self.cert(b.re_tcds(), decimales),
+                                  "kappa": self.cert(b.kappa(), decimales),
+                                  "kappa_dinamica": self.cert(b.kappa_dinamica(), decimales),
+                                  "verificar": b.verificar()}}
+
+        # PerfilAcoplamiento: forma, derivada y nivel de acoplamiento en x (LI0 y R de la librería por omisión)
+        for clave, metodo, etiqueta in (("forma", "funcion_forma_decimal", "f"),
+                                        ("derivada", "derivada_acoplamiento_decimal", "dLI_dx"),
+                                        ("nivel", "nivel_acoplamiento_decimal", "LI")):
+            m = re.search(r"\b" + clave + r"\b.*?\bx\s*=\s*(" + PATRON_NUM + r")", pl)
+            if m:
+                return {"operacion": f"PerfilAcoplamiento.{metodo}", "entrada": {"x": m.group(1), "R": "1", "LI0": "li0"},
+                        "resultado": {etiqueta: self.cert(getattr(k.perfil, metodo)(num(m.group(1))), decimales)}}
+        if re.search(r"\bvelocidad[ _]maxima\b|\bfrecuencia[ _](?:de[ _])?actualizacion\b", pl):
+            return {"operacion": "PerfilAcoplamiento.velocidad_maxima_propagacion · frecuencia_actualizacion", "entrada": {},
+                    "resultado": {"velocidad_maxima_propagacion": self.cert(k.perfil.velocidad_maxima_propagacion(), decimales),
+                                  "frecuencia_actualizacion": self.cert(k.perfil.frecuencia_actualizacion(), decimales)}}
+
+        m = re.search(r"\btanh\b.*?\bx\s*=\s*(" + PATRON_NUM + r")", pl)
+        if m:
+            return {"operacion": "tanh_decimal", "entrada": {"x": m.group(1)},
+                    "resultado": {"tanh": self.cert(self.ok.tanh_decimal(num(m.group(1))), decimales)}}
+        m = re.search(r"\bpow\b.*?\bbase\s*=\s*(" + PATRON_NUM + r").*?\bexp\s*=\s*(" + PATRON_NUM + r")", pl)
+        if m:
+            return {"operacion": "pow_decimal", "entrada": {"base": m.group(1), "exp": m.group(2)},
+                    "resultado": {"pow": self.cert(self.ok.pow_decimal(num(m.group(1)), num(m.group(2))), decimales)}}
+
+        # SelectorSSigma.evaluar_malla: «malla (Q, Sigma, exigencia); (…); …»
+        if re.search(r"\bmalla\b", pl):
+            nodos = re.findall(r"\(\s*(" + PATRON_NUM + r")\s*,\s*(" + PATRON_NUM + r")\s*,\s*(" + PATRON_NUM + r")\s*\)", pl)
+            if nodos:
+                if len(nodos) > 3600:
+                    raise ValueError("La malla admite hasta 3600 nodos.")
+                d = k.solver.evaluar_malla("Malla del usuario", [(num(a), num(b), num(c)) for a, b, c in nodos])
+                return {"operacion": "SelectorSSigma.evaluar_malla", "entrada": {"nodos": [list(n) for n in nodos]},
+                        "resultado": d.a_dict(decimales)}
 
         if re.search(r"\bautodiagnostico\b", pl):
             return {"operacion": "TheOmnikernel.autodiagnostico_completo", "entrada": {},
@@ -401,6 +436,12 @@ class InterlocutorOmnikernel:
             (r"\bfragilidad\b", ["LI"], "LBCU.fragilidad"),
             (r"\bpoligono\b", ["N"], "SelectorSSigma.poligono_discreto_sin_pi"),
             (r"\bcorredor\b|\ba\s*\*", ["Z"], "SelectorSSigma.optimizar_corredor_entero"),
+            (r"\bforma\b", ["x"], "PerfilAcoplamiento.funcion_forma_decimal"),
+            (r"\bderivada\b", ["x"], "PerfilAcoplamiento.derivada_acoplamiento_decimal"),
+            (r"\bnivel\b", ["x"], "PerfilAcoplamiento.nivel_acoplamiento_decimal"),
+            (r"\btanh\b", ["x"], "tanh_decimal"),
+            (r"\bpow\b", ["base", "exp"], "pow_decimal"),
+            (r"\bmalla\b", ["nodos (Q, Sigma, exigencia)"], "SelectorSSigma.evaluar_malla"),
         ]
         for patron, params, op in requeridos:
             if re.search(patron, pl) and (pide or re.search(r"\ba\s*\*\s*\(", pl)):
@@ -583,7 +624,9 @@ AYUDA = (
     "Celdas exactas de un .xlsx de la memoria: 'Hoja!E11' o '03!E11'. "
     "Cálculos con la librería: 'constantes' · 'phi0 alpha_puro n_top' (cualquier campo de SemillaUnidad1) · "
     "'A*(Z=26)' · 'poligono N=360' · 'h(LI=0.5)' · 'H(LI=0.5)' · 'fragilidad(LI=0.5)' · 'pliegue z=1.5' · "
-    "'radial x=2' · 'lbcu Q=0.5 Sigma=0.8 tau=1' · 'autodiagnostico'. Decimales: 10 a 600 (por omisión 80). "
+    "'radial x=2' · 'lbcu Q=0.5 Sigma=0.8 tau=1' (con kappa, kappa_dinamica y verificar) · 'forma x=0.5' · "
+    "'derivada x=0.5' · 'nivel x=0.5' · 'velocidad maxima' · 'tanh x=2' · 'pow base=2 exp=0.5' · "
+    "'malla (0.38, 0.61, 0.23); (…)' · 'autodiagnostico'. Una operación por pregunta. Decimales: 10 a 600 (por omisión 80). "
     "Fuente externa para una pregunta: parámetro url. Para la memoria: agregar .xlsx, .txt/.md, texto o URL."
 )
 
