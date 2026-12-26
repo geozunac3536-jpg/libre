@@ -59,8 +59,11 @@ NOMBRE_BOVEDA_REPO = "omnikernel_caja_cerrada.vault.json"
 SHA256_WHL_REFERENCIA = "4ea4ec511f15cac11e2f24a84ba29aa3b06b989a3f474b4552a9906923ccac49"
 NOMBRE_WHL_V2 = "the_omnikernel-2.0.0-py3-none-any.whl"
 SHA256_WHL_V2 = "a8efd7135558148168eddb68766724151977cc4dbc9c38cb2212486cf6736ea1"
-# Paquetes admitidos en la bóveda: v1.0.0 (actual) y v2.0.0 (con the_omnikernel.coherencia).
-WHL_ADMITIDOS = {SHA256_WHL_REFERENCIA: NOMBRE_WHL_UNICO, SHA256_WHL_V2: NOMBRE_WHL_V2}
+NOMBRE_WHL_V201 = "the_omnikernel-2.0.1-py3-none-any.whl"
+SHA256_WHL_V201 = "2a409f558c795269c657624f8abdf2f22cf5a9725c697ee64efe159a59a3499d"
+# Paquetes admitidos en la bóveda: v1.0.0 (actual), v2.0.0 y v2.0.1 (con the_omnikernel.coherencia;
+# v2.0.1 corrige los patrones de EscudoDocumental de v2.0.0).
+WHL_ADMITIDOS = {SHA256_WHL_REFERENCIA: NOMBRE_WHL_UNICO, SHA256_WHL_V2: NOMBRE_WHL_V2, SHA256_WHL_V201: NOMBRE_WHL_V201}
 VERSIONES_MCP_SOPORTADAS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 ZONA_CST = timezone(timedelta(hours=-6), name="CST")
 
@@ -183,7 +186,7 @@ def asegurar_the_omnikernel(ruta_libre: str = RUTA_DRIVE_LIBRE, forzar_boveda: b
         return mod, {
             "origen_carga": "site_packages_activo",
             "version": version_mod,
-            "sha256_whl": SHA256_WHL_V2 if str(version_mod).startswith("2.") else SHA256_WHL_REFERENCIA,
+            "sha256_whl": {"2.0.0": SHA256_WHL_V2, "2.0.1": SHA256_WHL_V201}.get(str(version_mod), SHA256_WHL_REFERENCIA),
         }
     except ImportError:
         pass

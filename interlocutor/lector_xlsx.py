@@ -206,7 +206,7 @@ PATRON_TOKEN = re.compile(r"""
   | (?P<op><=|>=|<>|[-+*/^&=<>(),;%])
 """, re.VERBOSE)
 FUNCIONES = frozenset({"SQRT", "LN", "EXP", "ABS", "MIN", "MAX", "SUM", "COUNT", "COUNTA", "INT", "FLOOR", "ROUND",
-                       "IF", "AND", "OR", "MOD", "LOG10", "COUNTIF", "INDEX", "NOT"})
+                       "IF", "AND", "OR", "MOD", "LOG10", "COUNTIF", "COUNTIFS", "INDEX", "MATCH", "NOT", "LEN", "TEXT"})
 
 
 class _Rango:
@@ -489,8 +489,19 @@ class _Evaluador:
             return not self._logico(args[0])
         if nombre == "COUNTIF":
             return self._countif(args)
+        if nombre == "COUNTIFS":
+            return self._countifs(args)
+        if nombre == "LEN":
+            v = self._escalar(args[0]) if args else None
+            return Decimal(len(_a_texto(v, self.libro.salida)))
+        if nombre == "TEXT":
+            return self._text(args)
+        if nombre == "MATCH":
+            return self._match(args)
         if nombre == "INDEX":
             rango = args[0]
+            if len(args) > 1 and isinstance(args[1], _Rango):
+                raise ErrorFormula("INDEX con rango en la fila")
             if not isinstance(rango, _Rango):
                 raise ErrorFormula("INDEX requiere un rango")
             fila = int(self._num(args[1])) if len(args) > 1 else 1
@@ -539,29 +550,67 @@ class _Evaluador:
             raise ErrorFormula(f"{nombre} no definida para ese valor")
         raise ErrorFormula(f"función no soportada: {nombre}")
 
-    def _countif(self, args: List[Any]) -> Decimal:
-        if len(args) < 2 or not isinstance(args[0], _Rango):
-            raise ErrorFormula("COUNTIF requiere rango y criterio")
-        crit = self._escalar(args[1])
+    def _criterio(self, crit: Any) -> Tuple[str, Any]:
+        """Criterio de COUNTIF/COUNTIFS: «valor» exacto o «<=valor», «>=», «<>», «=», «<», «>»."""
         op, objetivo = "=", crit
         if isinstance(crit, str):
             m = re.match(r"^(<=|>=|<>|=|<|>)(.*)$", crit)
             if m:
                 op, objetivo = m.group(1), m.group(2)
-            objetivo = _de_texto(objetivo) if isinstance(objetivo, str) and PATRON_NUMERO.fullmatch(objetivo.strip()) else objetivo
+            if isinstance(objetivo, str) and PATRON_NUMERO.fullmatch(objetivo.strip()):
+                objetivo = _de_texto(objetivo)
+        return op, objetivo
+
+    def _cumple(self, v: Any, op: str, objetivo: Any) -> bool:
+        if isinstance(objetivo, Decimal):
+            if isinstance(v, bool) or not isinstance(v, Decimal):
+                return op == "<>"
+            a, b = v, objetivo
+        else:
+            a, b = ("" if v is None else _a_texto(v, self.libro.salida)).lower(), _a_texto(objetivo, self.libro.salida).lower()
+        return {"=": a == b, "<>": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+
+    def _countif(self, args: List[Any]) -> Decimal:
+        if len(args) < 2 or not isinstance(args[0], _Rango):
+            raise ErrorFormula("COUNTIF requiere rango y criterio")
+        return self._countifs(args[:2])
+
+    def _countifs(self, args: List[Any]) -> Decimal:
+        if len(args) < 2 or len(args) % 2 or not all(isinstance(args[i], _Rango) for i in range(0, len(args), 2)):
+            raise ErrorFormula("COUNTIFS requiere pares (rango, criterio)")
+        rangos = [[c for fila in args[i].celdas for c in fila] for i in range(0, len(args), 2)]
+        if len({len(r) for r in rangos}) != 1:
+            raise ErrorFormula("COUNTIFS con rangos de distinto tamaño")
+        criterios = [self._criterio(self._escalar(args[i])) for i in range(1, len(args), 2)]
         n = 0
-        for fila in args[0].celdas:
-            for h, r in fila:
-                v = self.libro.valor(h, r)
-                if isinstance(objetivo, Decimal):
-                    if not isinstance(v, Decimal):
-                        continue
-                    a, b = v, objetivo
-                else:
-                    a, b = ("" if v is None else _a_texto(v, self.libro.salida)).lower(), str(objetivo).lower()
-                if {"=": a == b, "<>": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]:
-                    n += 1
+        for j in range(len(rangos[0])):
+            if all(self._cumple(self.libro.valor(*rangos[k][j]), op, obj) for k, (op, obj) in enumerate(criterios)):
+                n += 1
         return Decimal(n)
+
+    def _match(self, args: List[Any]) -> Decimal:
+        """MATCH(valor, rango, 0): posición (desde 1) de la coincidencia exacta; solo tipo 0."""
+        if len(args) < 2 or not isinstance(args[1], _Rango):
+            raise ErrorFormula("MATCH requiere valor y rango")
+        if len(args) > 2 and self._num(args[2]) != 0:
+            raise ErrorFormula("MATCH solo con coincidencia exacta (tipo 0)")
+        buscado = self._escalar(args[0])
+        celdas = [c for fila in args[1].celdas for c in fila]
+        for i, (h, r) in enumerate(celdas, start=1):
+            if self._cumple(self.libro.valor(h, r), "=", buscado if not isinstance(buscado, bool) else _a_texto(buscado, self.libro.salida)):
+                return Decimal(i)
+        raise ErrorFormula("MATCH sin coincidencia")
+
+    def _text(self, args: List[Any]) -> str:
+        """TEXT(x, "0"), TEXT(x, "0.000…"): x con esas cifras decimales (ROUND_HALF_EVEN)."""
+        if len(args) < 2:
+            raise ErrorFormula("TEXT requiere valor y formato")
+        formato = self._escalar(args[1])
+        if not isinstance(formato, str) or not re.fullmatch(r"0(?:\.0+)?", formato):
+            raise ErrorFormula(f"formato de TEXT no soportado: «{formato}»")
+        d = len(formato) - 2 if "." in formato else 0
+        x = self._num(args[0])
+        return format(x.quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_EVEN, context=self.ctx), "f")
 
 
 def numero_a_col(n: int) -> str:

@@ -36,8 +36,10 @@ candidato con el Protocolo Fractal de tokens (R_H = H(W1) − H(W2) frente a u1/
 h(B)/h(I), Coherencia_Objetivo, régimen y prescripción determinista). Con `x` evalúa solo el equilibrio. Las
 instrucciones del conector piden a Claude pasar por ella cada síntesis o comparación que redacte sobre datos del marco
 antes de responder. Funciona hoy con `the_omnikernel` v1.0.0 y delega en `the_omnikernel.coherencia` cuando la bóveda
-trae v2.0.0 (`SHA-256 a8efd7135558148168eddb68766724151977cc4dbc9c38cb2212486cf6736ea1`); el conector y
-`herramientas/rehacer_llaves_colab.py` admiten las dos huellas.
+trae v2.x. El conector y `herramientas/rehacer_llaves_colab.py` admiten v1.0.0, v2.0.0
+(`a8efd7135558148168eddb68766724151977cc4dbc9c38cb2212486cf6736ea1`) y v2.0.1
+(`2a409f558c795269c657624f8abdf2f22cf5a9725c697ee64efe159a59a3499d`). Para la bóveda conviene v2.0.1: en v2.0.0 los
+patrones de `EscudoDocumental` no reconocen fechas ni montos.
 
 Secret opcional: `OMNIKERNEL_MEMORIA_KEY` (llave de la memoria; si no existe, se usa `OMNIKERNEL_VAULT_KEY`).
 

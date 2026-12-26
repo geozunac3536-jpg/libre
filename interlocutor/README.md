@@ -45,14 +45,16 @@ la hora: la misma pregunta con la misma memoria da siempre la misma hoja.
 arrancar el servidor, después de la memoria, y se citan como `PRIMARIA_REPOSITORIO` (con consulta de celdas en los
 `.xlsx`). El repositorio es público: pon ahí solo lo que ya sea público. Lo privado va en la memoria cifrada.
 Trae el Compendio v8.2 determinista publicado en Zenodo (10.5281/zenodo.25174828), SHA-256
-`407ab85ce39ba193a9073a9cf24567340768a1408684a0d15bc346927f85e663`, sin fórmulas estadísticas.
+`407ab85ce39ba193a9073a9cf24567340768a1408684a0d15bc346927f85e663`, y el libro del Protocolo Fractal de tokens
+`Protocolo_Fractal_Tokens_Coherencia_TCDS.xlsx` (SHA-256
+`2981981f549792f829ac7cfd1d7a0dc6e1e178773d265b352c855de7fc901604`). Ninguno tiene fórmulas estadísticas.
 
 **Valores de las celdas:** el valor guardado (`<v>`) se cita intacto (`origen_valor: valor_guardado`). Si una celda
 tiene fórmula y ningún valor guardado, `lector_xlsx` la evalúa al leerla en Base-10 (`Decimal`, `ROUND_HALF_EVEN`,
 160 cifras, con caché y detección de ciclos) y la cita como `evaluado_base10_desde_formula`. Admite `+ − * / ^ &`,
 comparadores, referencias de la misma hoja o de otra (`Hoja!E11`, `'Hoja'!$E$11`), rangos `A1:B5` y SQRT, LN, EXP,
-ABS, MIN, MAX, SUM, COUNT, COUNTA, INT, FLOOR, ROUND, IF, AND, OR (además MOD, LOG10, COUNTIF, INDEX y NOT, que usa
-el Compendio). Una fórmula con AVERAGE, MEDIAN, STDEV, VAR, RAND o PI no se evalúa: queda
+ABS, MIN, MAX, SUM, COUNT, COUNTA, INT, FLOOR, ROUND, IF, AND, OR, y además MOD, LOG10, COUNTIF, COUNTIFS, INDEX,
+MATCH (coincidencia exacta), LEN, TEXT ("0" y "0.000…") y NOT, que usan los dos libros del corpus. Una fórmula con AVERAGE, MEDIAN, STDEV, VAR, RAND o PI no se evalúa: queda
 `veto_formula_no_determinista`.
 
 ## Reglas (enteros y Decimal; sin azar ni estadística)

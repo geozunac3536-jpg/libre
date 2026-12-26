@@ -569,7 +569,8 @@ class PruebasCoherenciaInteractiva(unittest.TestCase):
     def test_f_corpus_sin_formulas_estadisticas(self):
         from interlocutor.lector_xlsx import PATRON_NO_DETERMINISTA, leer_xlsx
         archivos = sorted(f for f in os.listdir(DIR_CORPUS) if f.endswith(".xlsx"))
-        self.assertEqual(archivos, ["Compendio_Matematico_Corpus_TCDS_Unificado-v8_2_determinista.xlsx"])
+        self.assertEqual(archivos, ["Compendio_Matematico_Corpus_TCDS_Unificado-v8_2_determinista.xlsx",
+                                    "Protocolo_Fractal_Tokens_Coherencia_TCDS.xlsx"])
         con_estadistica = 0
         for f in archivos:
             with open(os.path.join(DIR_CORPUS, f), "rb") as fh:
@@ -633,3 +634,29 @@ class PruebasCoherenciaInteractiva(unittest.TestCase):
         self.assertEqual(len(nombres), 8)
         self.assertIn("omnikernel_coherencia_interactiva", nombres)
         self.assertEqual(srv.WHL_ADMITIDOS[srv.SHA256_WHL_V2], "the_omnikernel-2.0.0-py3-none-any.whl")
+        self.assertEqual(srv.WHL_ADMITIDOS[srv.SHA256_WHL_V201], "the_omnikernel-2.0.1-py3-none-any.whl")
+
+    def test_l_libro_protocolo_fractal_coincide_con_el_motor(self):
+        from decimal import Decimal
+        from interlocutor.coherencia_interactiva import MotorCoherenciaInteractiva
+        from interlocutor.lector_xlsx import filas_como_texto, leer_xlsx
+        with open(os.path.join(DIR_CORPUS, "Protocolo_Fractal_Tokens_Coherencia_TCDS.xlsx"), "rb") as fh:
+            datos = fh.read()
+        self.assertEqual(MOD.SelloForense.sha256_bytes(datos), "2981981f549792f829ac7cfd1d7a0dc6e1e178773d265b352c855de7fc901604")
+        libro = leer_xlsx(datos)
+        filas_como_texto(libro)
+        self.assertEqual(sorted(set(libro.origenes.values())), ["evaluado_base10_desde_formula"])
+        self.assertEqual(len(libro.origenes), 815)
+        h1 = libro["01_Protocolo_Tokens_Coherencia"]
+        enunciado = " ".join(h1[f"C{r}"][0] for r in range(59, 75))
+        self.assertEqual(enunciado, ENUNCIADO_16)
+        acta = MotorCoherenciaInteractiva(MOD).ejecutar_protocolo(enunciado)
+        campos = {"D85": "n_tokens", "D86": "frescura", "D87": "H_W1_bits", "D88": "H_W2_bits", "D89": "R_H_reduccion_bits",
+                  "D90": "tau_C", "D91": "x_razon_conocimiento", "D92": "Intuicion_I_Sigma_r", "D93": "Sesgo_B_Q_r",
+                  "D94": "Relacion_Efectiva_I_sobre_B", "D95": "Valor_Medio_Equilibrio_Unitario", "D96": "Re_TCDS_acople",
+                  "D97": "Coherencia_Objetivo", "D98": "M_proj_bajo_3"}
+        for ref, campo in campos.items():
+            self.assertEqual(MOD.certificar_decimales(Decimal(h1[ref][0]), 12),
+                             MOD.certificar_decimales(Decimal(str(acta[campo])), 12), ref)
+        h4 = libro["04_Red_Fractal_y_Auditoria"]
+        self.assertEqual([h4[f"H{r}"][0] for r in range(6, 38)], ["0"] * 32)  # residuo triádico H1 = H2 = H3
