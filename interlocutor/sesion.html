@@ -87,6 +87,14 @@
   .opciones { display: flex; gap: 8px; margin-top: 8px; align-items: center; font-size: 13px; color: var(--tenue); flex-wrap: wrap; }
   .opciones input[type=number] { width: 78px; padding: 6px 8px; }
   .opciones input[type=url] { flex: 1; min-width: 180px; padding: 6px 8px; }
+  .modo { display: inline-flex; border: 1px solid var(--borde); border-radius: 999px; overflow: hidden; flex: none; align-self: center; }
+  .modo button { background: transparent; color: var(--tenue); border: 0; padding: 7px 11px; cursor: pointer; font-size: 13px; }
+  .modo button[aria-pressed="true"] { background: var(--acento); color: #fff; font-weight: 600; }
+  #banda-coherencia { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px 10px;
+    margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--borde); border-radius: 10px; background: var(--panel); }
+  #banda-coherencia div { font: 11.5px/1.35 var(--mono); color: var(--tenue); word-break: break-all; }
+  #banda-coherencia b { display: block; font: 600 12.5px/1.35 var(--mono); color: var(--texto); }
+  #banda-coherencia .ancho { grid-column: 1 / -1; }
 </style>
 </head>
 <body>
@@ -127,6 +135,15 @@
   </main>
 
   <footer>
+    <section id="banda-coherencia" class="oculto" aria-live="polite" aria-label="Estado de coherencia">
+      <div>Intuición I<b id="bc-I">—</b></div>
+      <div>Sesgo B<b id="bc-B">—</b></div>
+      <div>R_H (bits)<b id="bc-RH">—</b></div>
+      <div>h(B)/h(I)<b id="bc-h">—</b></div>
+      <div>Coherencia<b id="bc-C">—</b></div>
+      <div class="ancho">Régimen<b id="bc-reg">—</b></div>
+      <div class="ancho">Prescripción<b id="bc-pres">—</b></div>
+    </section>
     <div id="adjunto-chip" class="oculto"><span id="adjunto-nombre"></span><button type="button" id="quitar-adjunto" aria-label="Quitar adjunto">×</button></div>
     <form class="fila" id="form-chat">
       <button class="icono" type="button" id="adjuntar" aria-label="Adjuntar archivo" title="Adjuntar">
@@ -134,6 +151,10 @@
       </button>
       <input type="file" id="archivo-chat" class="oculto" accept=".pdf,.txt,.md,.csv,.html,.htm,.py,.json">
       <textarea id="pregunta" class="campo" rows="1" placeholder="Escribe tu pregunta…"></textarea>
+      <div class="modo" role="group" aria-label="Modo">
+        <button type="button" id="modo-consulta" aria-pressed="true">Consulta</button>
+        <button type="button" id="modo-coherencia" aria-pressed="false">Coherencia</button>
+      </div>
       <button class="boton" type="submit" id="enviar">Enviar</button>
     </form>
     <div class="opciones">
@@ -300,6 +321,7 @@ function mostrarActa(r) {
       } else if (e.nota) linea(m, "Entregable", e.nota);
     }
     if (c.nota) linea(m, "Nota", c.nota);
+    if (c.tipo === "COHERENCIA_INTERACTIVA") pintarBanda(c);
     m.append(el("div", "hash", `Turno ${r.turno} · hoja ${r.hoja_merkle_sha256}\nRaíz Merkle ${r.raiz_merkle_conversacion}`));
   }
   $("chat").append(m); m.scrollIntoView({ block: "end", behavior: "smooth" });
@@ -312,8 +334,8 @@ function contenido(c) {
   if (c.tipo === "DEDUCCION_XLSX") return el("div", "respuesta json", r.join("\n"));
   let lineas;
   if (c.tipo === "CELDA_XLSX") {
-    lineas = r.map((h) => `${h.hoja}!${h.celda} = ${h.valor_guardado ?? "(sin valor guardado en el archivo)"}` +
-                          (h.formula ? `  ⟨${h.formula}⟩` : ""));
+    lineas = r.map((h) => `${h.hoja}!${h.celda} = ${h.valor_guardado ?? h.valor_evaluado_base10 ?? "(sin valor guardado en el archivo)"}` +
+                          (h.formula ? `  ⟨${h.formula}⟩` : "") + (h.origen_valor ? `  [${h.origen_valor}]` : ""));
   } else if (!Array.isArray(r) && typeof r === "object") {
     lineas = Object.entries(r).map(([k, v]) => `${k} = ${typeof v === "object" ? JSON.stringify(v) : v}`);
   } else {
@@ -322,18 +344,57 @@ function contenido(c) {
   return el("div", "respuesta json", lineas.join("\n"));
 }
 
+// ---------- modo Consulta / Coherencia y banda de estado
+let modo = "consulta";
+function fijarModo(nuevo) {
+  modo = nuevo;
+  $("modo-consulta").setAttribute("aria-pressed", String(modo === "consulta"));
+  $("modo-coherencia").setAttribute("aria-pressed", String(modo === "coherencia"));
+  $("pregunta").placeholder = modo === "coherencia" ? "Texto candidato (≥ 8 tokens) o «equilibrio x=1/3 tau=1»…" : "Escribe tu pregunta…";
+  $("banda-coherencia").classList.toggle("oculto", modo !== "coherencia" && $("bc-C").textContent === "—");
+}
+$("modo-consulta").addEventListener("click", () => fijarModo("consulta"));
+$("modo-coherencia").addEventListener("click", () => fijarModo("coherencia"));
+function pintarBanda(c) {
+  const r = c.respuesta;
+  if (!r || typeof r !== "object" || !("Coherencia_Objetivo" in r)) return;
+  $("bc-I").textContent = r.Intuicion_I_Sigma_r ?? "—";
+  $("bc-B").textContent = r.Sesgo_B_Q_r ?? "—";
+  $("bc-RH").textContent = r.R_H_reduccion_bits ?? "—";
+  $("bc-h").textContent = r.Razon_Asimetrica_LBCU_hB_sobre_hI ?? "—";
+  $("bc-C").textContent = r.Coherencia_Objetivo ?? "—";
+  $("bc-reg").textContent = `${r.regimen_coherencia} · ${r.veredicto_eveto}`;
+  const p = r.prescripcion_determinista;
+  $("bc-pres").textContent = !p ? "—" : [
+    p.extirpar_T_INE_en_W2.length ? `extirpar en W2: ${p.extirpar_T_INE_en_W2.join(", ")}` : "W2 sin T_INE",
+    `anclas/podas faltantes: ${p.anclas_o_podas_faltantes_para_x_igual_1}`,
+    `enlaces T_REL faltantes: ${p.enlaces_T_REL_faltantes_si_sobrepoda}`,
+    `R_H faltante: ${p.reduccion_entropia_faltante_bits} bits`,
+  ].join(" · ");
+  $("banda-coherencia").classList.remove("oculto");
+}
+
 $("form-chat").addEventListener("submit", async (e) => {
   e.preventDefault();
   const pregunta = $("pregunta").value.trim();
   if (!pregunta && !adjunto) return;
   const yo = agregarMensaje("yo", null, pregunta || "(sin pregunta)");
   if (adjunto) yo.append(el("div", "adj", `Adjunto: ${adjunto.nombre}`));
-  const cuerpo = { pregunta, decimales: Number($("decimales").value) || 80 };
-  if (adjunto) cuerpo.adjunto = adjunto;
-  if ($("url").value.trim()) cuerpo.url = $("url").value.trim();
+  let ruta = "/api/preguntar", cuerpo;
+  if (modo === "coherencia") {
+    ruta = "/api/coherencia";
+    const eq = pregunta.match(/^\s*equilibrio\s+x\s*=\s*([+-]?[0-9.]+(?:\s*\/\s*[+-]?[0-9.]+)?)(?:\s+tau(?:_c)?\s*=\s*([+-]?\d))?\s*$/i);
+    cuerpo = eq ? { x: eq[1].replace(/\s+/g, ""), ...(eq[2] !== undefined ? { tau_C: Number(eq[2]) } : {}) }
+                : { texto_candidato: pregunta };
+    if (adjunto) cuerpo.texto_origen = adjunto.texto;
+  } else {
+    cuerpo = { pregunta, decimales: Number($("decimales").value) || 80 };
+    if (adjunto) cuerpo.adjunto = adjunto;
+    if ($("url").value.trim()) cuerpo.url = $("url").value.trim();
+  }
   $("pregunta").value = ""; ajustar(); $("enviar").disabled = true;
   adjunto = null; $("adjunto-chip").classList.add("oculto");
-  try { mostrarActa(await api("/api/preguntar", cuerpo)); }
+  try { mostrarActa(await api(ruta, cuerpo)); }
   catch (err) { const m = agregarMensaje("el", el("span", "insignia d-ERROR", "ERROR")); m.append(el("div", "respuesta", err.message)); }
   $("enviar").disabled = false; $("pregunta").focus();
 });
@@ -351,6 +412,10 @@ async function sondear() {
       if (turnosPropios.has(t.turno) || t.canal === "web") continue;
       const quien = t.canal === "claude_mcp" ? "Claude (MCP)" : t.canal;
       agregarMensaje("otro", null, `${quien} · turno ${t.turno} · ${t.decision}\n«${t.pregunta}»` + (t.cita ? `\nFuente: ${t.cita}` : ""));
+      if (t.Coherencia_Objetivo !== undefined && t.Coherencia_Objetivo !== null) {
+        $("bc-C").textContent = t.Coherencia_Objetivo; $("bc-RH").textContent = t.R_H_reduccion_bits ?? "—";
+        $("bc-reg").textContent = `${quien} · turno ${t.turno} · ${t.decision}`; $("banda-coherencia").classList.remove("oculto");
+      }
     }
     if (versionMemoria !== null && b.memoria_version !== versionMemoria) refrescarMemoria();
     versionMemoria = b.memoria_version;

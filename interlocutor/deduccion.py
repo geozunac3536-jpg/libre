@@ -2,7 +2,8 @@
 """
 Cadena de deducción tal como está escrita en tus .xlsx: desde una celda, sus fórmulas y las celdas de las que
 dependen, hacia atrás, hasta llegar a valores escritos sin fórmula. Se muestra literal (valor guardado,
-fórmula y rótulo de la fila); no se recalcula nada ni se agrega ningún paso que el libro no tenga.
+fórmula y rótulo de la fila). Una celda con fórmula y sin valor guardado muestra su valor evaluado en Base-10
+(lector_xlsx); no se agrega ningún paso que el libro no tenga.
 
 La respuesta se pagina (MAX_CARACTERES) en lugar de recortarse: si la cadena sigue, se indica desde qué celda
 pedir la continuación.
@@ -64,7 +65,13 @@ def cadena(libro: Dict[str, Dict[str, Tuple[str, Optional[str]]]], hoja: str, re
             linea = f"{h}!{r} → hoja no encontrada en este libro"
         else:
             valor, formula = celdas.get(r, ("", None))
-            linea = f"{h}!{r} = {valor if valor != '' else '(sin valor guardado en el archivo)'}"
+            if valor != "":
+                mostrado = valor
+            elif hasattr(celdas, "mostrado"):
+                mostrado = celdas.mostrado(r)
+            else:
+                mostrado = "(sin valor guardado en el archivo)"
+            linea = f"{h}!{r} = {mostrado}"
             if formula:
                 linea += f"  ⟨{formula}⟩"
             et = rotulo(celdas, r)

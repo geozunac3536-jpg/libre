@@ -41,6 +41,9 @@ REPO = os.environ.get("OMNIKERNEL_GITHUB_REPO", "geozunac3536-jpg/libre")
 DIR_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NOMBRE_WHL = "the_omnikernel-1.0.0-py3-none-any.whl"
 SHA256_WHL = "4ea4ec511f15cac11e2f24a84ba29aa3b06b989a3f474b4552a9906923ccac49"
+NOMBRE_WHL_V2 = "the_omnikernel-2.0.0-py3-none-any.whl"
+SHA256_WHL_V2 = "a8efd7135558148168eddb68766724151977cc4dbc9c38cb2212486cf6736ea1"
+WHL_ADMITIDOS = {SHA256_WHL: NOMBRE_WHL, SHA256_WHL_V2: NOMBRE_WHL_V2}  # v1.0.0 y v2.0.0
 RUTA_BOVEDA = "omnikernel_caja_cerrada.vault.json"
 DIR_DRIVE = "/content/drive/MyDrive/libre"
 CABECERA = b"OMNIKERNEL_CAJA_CERRADA_VAULT_V1"
@@ -89,7 +92,7 @@ def cifrar_boveda(whl: bytes, llave: str) -> dict:
         "formato": CABECERA.decode(),
         "algoritmo": "HKDF-SHA256 + CTR-HMAC-SHA256 + EtM-HMAC-SHA256 (stdlib pura)",
         "aviso_propiedad": "Binario cifrado de evaluacion en Caja Cerrada (As-Is). Codigo fuente no expuesto.",
-        "nombre_paquete": NOMBRE_WHL,
+        "nombre_paquete": WHL_ADMITIDOS.get(hashlib.sha256(whl).hexdigest(), NOMBRE_WHL),
         "bytes_originales": len(whl),
         "sha256_original": hashlib.sha256(whl).hexdigest(),
         "salt_b64": base64.b64encode(salt).decode(),
@@ -107,18 +110,19 @@ def obtener_whl() -> bytes:
             drive.mount("/content/drive")
         except Exception:
             pass
-    for ruta in (os.path.join(DIR_DRIVE, NOMBRE_WHL), os.path.join(os.getcwd(), NOMBRE_WHL)):
+    candidatos = [os.path.join(d, n) for n in (NOMBRE_WHL_V2, NOMBRE_WHL) for d in (DIR_DRIVE, os.getcwd())]
+    for ruta in candidatos:
         if os.path.isfile(ruta):
             print(f"• .whl encontrado en {ruta}")
             return open(ruta, "rb").read()
     if en_colab:
         from google.colab import files  # type: ignore
-        print(f"• No encontré {NOMBRE_WHL} en Drive. Súbelo ahora:")
+        print(f"• No encontré {NOMBRE_WHL_V2} ni {NOMBRE_WHL} en Drive. Súbelo ahora:")
         subidos = files.upload()
         for nombre, datos in subidos.items():
             if nombre.endswith(".whl"):
                 return datos
-    raise SystemExit(f"No encontré {NOMBRE_WHL}. Ponlo en {DIR_DRIVE} o en la carpeta actual.")
+    raise SystemExit(f"No encontré {NOMBRE_WHL_V2} ni {NOMBRE_WHL}. Ponlo en {DIR_DRIVE} o en la carpeta actual.")
 
 
 # ------------------------------------------------------------------ principal
@@ -132,8 +136,8 @@ def principal() -> None:
 
     whl = obtener_whl()
     sha = hashlib.sha256(whl).hexdigest()
-    if sha != SHA256_WHL:
-        raise SystemExit(f"El .whl no es el esperado.\n  SHA-256 recibido: {sha}\n  SHA-256 esperado: {SHA256_WHL}")
+    if sha not in WHL_ADMITIDOS:
+        raise SystemExit(f"El .whl no es el esperado.\n  SHA-256 recibido: {sha}\n  SHA-256 admitidos: {SHA256_WHL} (v1.0.0) · {SHA256_WHL_V2} (v2.0.0)")
     print(f"• SHA-256 del .whl correcto: {sha}")
 
     llaves = {

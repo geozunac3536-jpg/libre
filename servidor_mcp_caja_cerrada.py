@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-CONECTOR REMOTO MCP PARA CLAUDE (STREAMABLE HTTP + OAUTH 2.1 PKCE) + CAJA CERRADA — THE OMNIKERNEL v2.3
+CONECTOR REMOTO MCP PARA CLAUDE (STREAMABLE HTTP + OAUTH 2.1 PKCE) + CAJA CERRADA — THE OMNIKERNEL v2.4
 =======================================================================================================
 Pasarela pública para ejecución en la nube (GitHub Actions / Render / Docker / Google Colab / Termux)
 compatible con las 3 modalidades reales de autenticación de Claude (Web, App Móvil Android/iOS y API):
@@ -57,6 +57,10 @@ NOMBRE_WHL_UNICO = "the_omnikernel-1.0.0-py3-none-any.whl"
 NOMBRE_ZIP_RELEASE = "The_Omnikernel_v1_0_0_Release_Profesional.zip"
 NOMBRE_BOVEDA_REPO = "omnikernel_caja_cerrada.vault.json"
 SHA256_WHL_REFERENCIA = "4ea4ec511f15cac11e2f24a84ba29aa3b06b989a3f474b4552a9906923ccac49"
+NOMBRE_WHL_V2 = "the_omnikernel-2.0.0-py3-none-any.whl"
+SHA256_WHL_V2 = "a8efd7135558148168eddb68766724151977cc4dbc9c38cb2212486cf6736ea1"
+# Paquetes admitidos en la bóveda: v1.0.0 (actual) y v2.0.0 (con the_omnikernel.coherencia).
+WHL_ADMITIDOS = {SHA256_WHL_REFERENCIA: NOMBRE_WHL_UNICO, SHA256_WHL_V2: NOMBRE_WHL_V2}
 VERSIONES_MCP_SOPORTADAS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 ZONA_CST = timezone(timedelta(hours=-6), name="CST")
 
@@ -118,8 +122,12 @@ def descifrar_boveda_a_bytes(ruta_boveda: str, llave_maestra: str) -> bytes:
 
     plano = _xor_ctr_hmac_sha256(k_enc, nonce, ciphertext)
     sha_calc = hashlib.sha256(plano).hexdigest()
-    if sha_calc != vault.get("sha256_original", SHA256_WHL_REFERENCIA):
+    # Tras pasar el HMAC-SHA256, el paquete vale si es v1.0.0 o v2.0.0, o si coincide con el
+    # sha256_original que declara la propia bóveda autenticada (nombre_paquete incluido).
+    if sha_calc not in WHL_ADMITIDOS and sha_calc != vault.get("sha256_original"):
         raise RuntimeError(f"Huella SHA-256 inesperada tras abrir bóveda: {sha_calc}")
+    if sha_calc not in WHL_ADMITIDOS and str(vault.get("nombre_paquete", "")).endswith(".whl"):
+        WHL_ADMITIDOS[sha_calc] = os.path.basename(str(vault["nombre_paquete"]))
     return plano
 
 
@@ -127,7 +135,7 @@ def _instalar_bytes_whl_efimero(whl_bytes: bytes, etiqueta_origen: str) -> Tuple
     sha_whl = hashlib.sha256(whl_bytes).hexdigest()
     dir_ram = "/dev/shm" if (os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK)) else None
     tmpdir = tempfile.mkdtemp(prefix="ok_ram_", dir=dir_ram)
-    ruta_tmp_whl = os.path.join(tmpdir, NOMBRE_WHL_UNICO)
+    ruta_tmp_whl = os.path.join(tmpdir, WHL_ADMITIDOS.get(sha_whl, NOMBRE_WHL_UNICO))
     try:
         with open(ruta_tmp_whl, "wb") as fh:
             fh.write(whl_bytes)
@@ -171,10 +179,11 @@ def asegurar_the_omnikernel(ruta_libre: str = RUTA_DRIVE_LIBRE, forzar_boveda: b
 
     try:
         mod = importlib.import_module("the_omnikernel")
+        version_mod = getattr(mod, "__version__", "1.0.0")
         return mod, {
             "origen_carga": "site_packages_activo",
-            "version": getattr(mod, "__version__", "1.0.0"),
-            "sha256_whl": SHA256_WHL_REFERENCIA,
+            "version": version_mod,
+            "sha256_whl": SHA256_WHL_V2 if str(version_mod).startswith("2.") else SHA256_WHL_REFERENCIA,
         }
     except ImportError:
         pass
@@ -464,7 +473,7 @@ class NotarioSesionMerkle:
             hojas = [r["hoja_merkle_sha256"] for r in self.recibos]
             raiz = self.SelloForense.raiz_merkle(hojas)
             estado = {
-                "motor": "The Omnikernel v1.0.0 (Conector Remoto MCP Caja Cerrada v2.3)",
+                "motor": "The Omnikernel v1.0.0 (Conector Remoto MCP Caja Cerrada v2.4)",
                 "sha256_binario_custodiado": self.meta_whl.get("sha256_whl", SHA256_WHL_REFERENCIA),
                 "origen_carga_protegida": self.meta_whl.get("origen_carga", "boveda_cifrada_ram"),
                 "codigo_fuente_expuesto": False,
@@ -613,7 +622,7 @@ class MotorCajaCerrada:
 
         with self._lock_ctx:
             aud = self.kernel.escudo.auditar_texto(origen, candidato)
-            if origen.strip() and aud["afinidad_lexica_R"] < 0.12:
+            if origen.strip() and Decimal(str(aud["afinidad_lexica_R"])) < Decimal("0.12"):
                 s_val = "0.0"
             veredicto = self.kernel.eveto.juzgar(
                 identificador=ident,
@@ -667,6 +676,32 @@ class MotorCajaCerrada:
             getcontext().rounding = ROUND_HALF_EVEN
         if auditoria is not None:
             acta = {**acta, "auditoria_canon_ast": auditoria}
+        return acta
+
+    def evaluar_coherencia(self, data: Dict[str, Any], canal: str = "claude_mcp") -> Dict[str, Any]:
+        """Protocolo de Coherencia Interactiva (interlocutor/coherencia_interactiva.py): con `x` evalúa el
+        equilibrio Intuición-Sesgo; sin `x`, el texto candidato completo. Se sella como un turno del interlocutor."""
+        candidato = str(data.get("texto_candidato", "") or "")
+        origen = str(data.get("texto_origen", "") or "")
+        x_val = str(data.get("x", "") or "").strip()
+        tau_txt = str(data.get("tau_C", "") if data.get("tau_C") is not None else "").strip()
+        if len(candidato) > 20000 or len(origen) > 2_000_000:
+            raise ValueError("texto_candidato excede 20,000 caracteres o texto_origen excede 2,000,000.")
+        if x_val:
+            if not re.fullmatch(r"[+-]?\d+(?:\.\d+)?(?:\s*/\s*[+-]?\d+(?:\.\d+)?)?", x_val):
+                raise ValueError("x debe ser un número decimal o una fracción a/b.")
+            if tau_txt and tau_txt not in ("-1", "0", "1", "+1"):
+                raise ValueError("tau_C debe ser -1, 0 o 1.")
+            pregunta = f"equilibrio x={x_val}" + (f" tau={int(tau_txt)}" if tau_txt else "")
+        else:
+            if not candidato.strip():
+                raise ValueError("Falta texto_candidato (o x para el equilibrio).")
+            pregunta = "coherencia: " + candidato
+        with self._lock_ctx:
+            acta = self.interlocutor().responder(pregunta, origen or None, 80, None, canal=canal,
+                                                 nombre_fuente="texto_origen" if origen else None)
+            getcontext().prec = self.kernel.prec_interna
+            getcontext().rounding = ROUND_HALF_EVEN
         return acta
 
     def bitacora(self, desde: int = 0) -> Dict[str, Any]:
@@ -891,6 +926,26 @@ CATALOGO_HERRAMIENTAS_MCP: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "omnikernel_coherencia_interactiva",
+        "description": (
+            "Protocolo de Coherencia Interactiva de The Omnikernel: parte el texto en tokens (1 token = u1, N >= 8), "
+            "los clasifica (T_INV, T_POD, T_REL, T_INE), mide la reducción de entropía R_H = H(W1) - H(W2) frente a "
+            "u1/s5 = 0.20, resuelve y^2 - x*y - x = 0 para Intuición I = Sigma_r y Sesgo B = Q_r, y entrega h(B)/h(I), "
+            "Coherencia_Objetivo, régimen, veredicto de EVetoGate y la prescripción determinista (qué extirpar o "
+            "anclar). Con `x` (y `tau_C`) evalúa solo el equilibrio. Cada evaluación se sella en la Raíz de Merkle."
+        ),
+        "annotations": {"title": "Coherencia Interactiva Omnikernel", **ANOTACIONES_SOLO_LECTURA},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "texto_candidato": {"type": "string", "description": "Borrador o síntesis a evaluar (al menos 8 tokens)."},
+                "texto_origen": {"type": "string", "description": "Opcional: texto fuente contra el que EVetoGate audita el candidato."},
+                "x": {"type": "string", "description": "Opcional: razón de conocimiento x (decimal o fracción a/b) para evaluar solo el equilibrio."},
+                "tau_C": {"type": "integer", "enum": [-1, 0, 1], "description": "Opcional con x: estado de coherencia (por omisión 1)."},
+            },
+        },
+    },
+    {
         "name": "omnikernel_memoria",
         "description": (
             "Memoria del interlocutor (su fuente primaria de consulta). Acciones: listar · agregar_xlsx_base64 "
@@ -978,7 +1033,7 @@ class AdaptadorMCPClaude:
                 },
                 "serverInfo": {
                     "name": "the-omnikernel-blind-box",
-                    "version": "2.3.0",
+                    "version": "2.4.0",
                 },
                 "instructions": (
                     "Conector de evaluación en Caja Cerrada para The Omnikernel v1.0.0 "
@@ -994,7 +1049,11 @@ class AdaptadorMCPClaude:
                     "3) Si es SILENCIO, dilo sin rellenar. "
                     "4) Lo que el usuario quiera conservar como fuente primaria se agrega con `omnikernel_memoria` "
                     "(un .xlsx va en `agregar_xlsx_base64`). 5) Separa siempre lo que viene del interlocutor de cualquier "
-                    "comentario tuyo."
+                    "comentario tuyo. "
+                    "6) Antes de responder con una síntesis o comparación redactada por ti sobre datos del marco, envía ese "
+                    "borrador a `omnikernel_coherencia_interactiva` (texto_candidato = tu borrador; texto_origen = la fuente "
+                    "citada) y aplica su `prescripcion_determinista`: extirpa los tokens de `extirpar_T_INE_en_W2` y no "
+                    "presentes el borrador como demostrado si el veredicto no es RESPUESTA_DEMOSTRADA."
                 ),
             }
             return {"jsonrpc": "2.0", "id": req_id, "result": res_init}, nuevo_sid
@@ -1104,6 +1163,8 @@ class AdaptadorMCPClaude:
                     res = self.motor.evaluar_auditoria_ast(args_tool)
                 elif nom_tool == "omnikernel_interlocutor":
                     res = self.motor.evaluar_interlocutor(args_tool)
+                elif nom_tool == "omnikernel_coherencia_interactiva":
+                    res = self.motor.evaluar_coherencia(args_tool)
                 elif nom_tool == "omnikernel_memoria":
                     res = self.motor.gestionar_memoria(args_tool)
                 elif nom_tool == "omnikernel_estado_acta_merkle":
@@ -1391,6 +1452,8 @@ def crear_servidor_http_mcp_y_caja_cerrada(
                 payload = json.loads(raw) if raw.strip() else {}
                 if ruta == "/api/preguntar":
                     res = motor.evaluar_interlocutor(payload, canal="web")
+                elif ruta == "/api/coherencia":
+                    res = motor.evaluar_coherencia(payload, canal="web")
                 elif ruta == "/api/memoria":
                     res = motor.gestionar_memoria(payload)
                 else:
@@ -1509,7 +1572,7 @@ def crear_servidor_http_mcp_y_caja_cerrada(
                     self._responder_vacio(405, extra_headers={"Allow": "POST, DELETE, OPTIONS"})
                     return
                 self._responder_json(200, {
-                    "conector": "The Omnikernel v1.0.0 — MCP Streamable HTTP Endpoint (v2.3)",
+                    "conector": "The Omnikernel v1.0.0 — MCP Streamable HTTP Endpoint (v2.4)",
                     "compatibilidad": "Works with Claude (Web, Mobile App OAuth 2.1, URL-Key & Messages API)",
                     "herramientas_solo_lectura": [t["name"] for t in CATALOGO_HERRAMIENTAS_MCP],
                     "codigo_fuente_expuesto": False,
@@ -1900,7 +1963,7 @@ def ejecutar_campana_mcp_claude(host: str = "127.0.0.1", port: int = 0, token_pr
         assert st_tl == 200 and all(t["annotations"]["readOnlyHint"] is True for t in herramientas_expuestas if t["name"] != "omnikernel_memoria")
 
         print("#" * 106)
-        print("CONECTOR REMOTO MCP PARA CLAUDE (OAUTH 2.1 PKCE + URL-KEY) + CAJA CERRADA — THE OMNIKERNEL v2.3")
+        print("CONECTOR REMOTO MCP PARA CLAUDE (OAUTH 2.1 PKCE + URL-KEY) + CAJA CERRADA — THE OMNIKERNEL v2.4")
         print(f"[ORIGEN CUSTODIA]  Modo={meta_whl['origen_carga']} | SHA-256={meta_whl['sha256_whl'][:16]}...")
         print(f"[FLUJO OAUTH 2.1]  RFC9728+RFC8414=200 | /register=201 | PKCE-S256 /token=200 | URL-Key 1-Clic=OK")
         print(f"[HANDSHAKE CLAUDE] Protocolo={j_init['result']['protocolVersion']} | Session={session_id[:16]}... | HTTP 202 Notif=OK")
@@ -2068,7 +2131,7 @@ def main() -> None:
     es_colab = ("google.colab" in sys.modules) or os.path.isdir("/content")
     en_github = os.environ.get("GITHUB_ACTIONS") == "true"
 
-    p = argparse.ArgumentParser(description="Conector Remoto MCP para Claude (OAuth 2.1 + URL-Key) — The Omnikernel v2.3")
+    p = argparse.ArgumentParser(description="Conector Remoto MCP para Claude (OAuth 2.1 + URL-Key) — The Omnikernel v2.4")
     p.add_argument("--modo", choices=["demo", "servir"],
                    default="servir" if (os.environ.get("PORT") or (es_colab and not en_github)) else "demo")
     p.add_argument("--host", type=str, default="0.0.0.0" if os.environ.get("PORT") else "127.0.0.1")
@@ -2135,7 +2198,7 @@ def main() -> None:
             display(HTML(f"""
             <div style="background:#0f172a;color:#f8fafc;padding:16px;border-radius:14px;border:2px solid #10b981;font-family:system-ui,sans-serif;max-width:650px;margin:8px 0;">
               <div style="font-size:17px;font-weight:800;color:#10b981;margin-bottom:6px;">
-                🔒 CAJA CERRADA MCP v2.3 EN LÍNEA (OAuth 2.1 + URL de 1 Clic para Claude)
+                🔒 CAJA CERRADA MCP v2.4 EN LÍNEA (OAuth 2.1 + URL de 1 Clic para Claude)
               </div>
               <div style="font-size:12.5px;color:#94a3b8;margin-bottom:12px;">
                 Resuelve el rechazo 401/403 de OAuth en Claude Web y App Móvil · 0 líneas de código expuestas
@@ -2162,7 +2225,7 @@ def main() -> None:
             pass
 
     print("#" * 104, flush=True)
-    print("THE OMNIKERNEL v1.0.0 — CONECTOR REMOTO MCP PARA CLAUDE (OAUTH 2.1 PKCE + URL-KEY · v2.3)", flush=True)
+    print("THE OMNIKERNEL v1.0.0 — CONECTOR REMOTO MCP PARA CLAUDE (OAUTH 2.1 PKCE + URL-KEY · v2.4)", flush=True)
     print(f"  • Origen binario en RAM                : {meta_whl['origen_carga']} (SHA-256: {meta_whl['sha256_whl'][:16]}...)", flush=True)
     print(f"  • Endpoint local Streamable HTTP       : http://{args.host}:{puerto_uso}/mcp", flush=True)
     print(f"  • Raíz de Merkle Génesis               : {raiz_gen}", flush=True)
@@ -2176,7 +2239,7 @@ def main() -> None:
         resumen_gh = os.environ.get("GITHUB_STEP_SUMMARY", "")
         if resumen_gh:
             with open(resumen_gh, "a", encoding="utf-8") as fs:
-                fs.write("## 🔒 Conector Remoto MCP v2.3 Activo — The Omnikernel (OAuth 2.1 + URL-Key)\n\n")
+                fs.write("## 🔒 Conector Remoto MCP v2.4 Activo — The Omnikernel (OAuth 2.1 + URL-Key)\n\n")
                 fs.write(f"- **Vía 1 — OAuth 2.1 nativo de Claude:** pega `{url_mcp_base}` en *Add custom connector* y autoriza con tu Secret `OMNIKERNEL_MCP_TOKEN`.\n")
                 fs.write(f"- **Vía 2 — URL directa de 1 clic (sin login):** pega `{url_mcp_base}/<TU_OMNIKERNEL_MCP_TOKEN>`.\n")
                 fs.write(f"- **SHA-256 `.whl` custodiado en RAM:** `{meta_whl['sha256_whl']}`\n")
