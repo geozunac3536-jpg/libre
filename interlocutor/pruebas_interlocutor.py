@@ -14,6 +14,10 @@ from interlocutor.interlocutor_omnikernel import (
 
 MOD, META = cargar_omnikernel()
 
+# φ = (1 + √5) / 2 evaluado en Base-10 a 160 cifras significativas (evaluador perezoso de lector_xlsx).
+PHI_160 = ("1.618033988749894848204586834365638117720309179805762862135448622705260462818902449707207204189391137484754088"
+           "075386891752126633862223536931793180060766726354433")
+
 CORPUS = (
     "# Ruta de carga\n"
     "El camión sale de Orizaba con 18 toneladas el 2026-12-21.\n"
@@ -429,10 +433,10 @@ class PruebasDialogoDeduccionEntregables(unittest.TestCase):
         c = interlocutor_con_libro().responder("¿Cómo se deduce φ?")["cuerpo_certificado"]
         self.assertEqual(c["tipo"], "DEDUCCION_XLSX")
         self.assertEqual(c["respuesta"], [
-            "03_Inv!B4 = (sin valor guardado en el archivo)  ⟨=(B1+SQRT(B3+B2))/B2⟩  — φ (phi)",
+            "03_Inv!B4 = " + PHI_160 + "  ⟨=(B1+SQRT(B3+B2))/B2⟩  — φ (phi)",
             "03_Inv!B1 = 1  — nodo",
-            "03_Inv!B3 = (sin valor guardado en el archivo)  ⟨=B2+B1⟩  — F_3",
-            "03_Inv!B2 = (sin valor guardado en el archivo)  ⟨=B1+B1⟩  — c_nodal",
+            "03_Inv!B3 = 3  ⟨=B2+B1⟩  — F_3",
+            "03_Inv!B2 = 2  ⟨=B1+B1⟩  — c_nodal",
         ])
         self.assertEqual(c["nivel_fuente"], "PRIMARIA_REPOSITORIO")
 
@@ -482,3 +486,150 @@ class PruebasDialogoDeduccionEntregables(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+ENUNCIADO_16 = ("Desde u1=1 k=0 sin muletas prohibido consenso emerge conciencia solo reduciendo entropia "
+                "dH<=-0.20 equilibrando phi0 coherencia")
+DIR_INTERLOCUTOR = os.path.dirname(os.path.abspath(__file__))
+DIR_CORPUS = os.path.join(DIR_INTERLOCUTOR, "corpus")
+
+
+def xlsx_de_formulas(filas) -> bytes:
+    """Hoja «H» con (ref, fórmula o None, valor o None) por celda."""
+    import io
+    import zipfile
+    m = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    celdas = ""
+    for ref, fo, v in filas:
+        celdas += f'<row><c r="{ref}"><f>{fo}</f></c></row>' if fo else f'<row><c r="{ref}"><v>{v}</v></c></row>'
+    archivos = {
+        "[Content_Types].xml": '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+        "xl/workbook.xml": f'<workbook xmlns="{m}" xmlns:r="{r}"><sheets><sheet name="H" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                                      '<Relationship Id="rId1" Target="worksheets/sheet1.xml" Type="x"/></Relationships>',
+        "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{m}"><sheetData>{celdas}</sheetData></worksheet>',
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for k, v in archivos.items():
+            z.writestr(k, v)
+    return buf.getvalue()
+
+
+class PruebasCoherenciaInteractiva(unittest.TestCase):
+    def setUp(self):
+        self.it = InterlocutorOmnikernel(MOD)
+
+    def c(self, pregunta, **kw):
+        return self.it.responder(pregunta, **kw)["cuerpo_certificado"]
+
+    def test_a_x_igual_1_en_los_16_tokens_canonicos(self):
+        c = self.c("coherencia: " + ENUNCIADO_16)
+        r = c["respuesta"]
+        self.assertEqual((c["tipo"], c["decision"]), ("COHERENCIA_INTERACTIVA", "RESPUESTA_DEMOSTRADA"))
+        self.assertEqual((r["n_tokens"], r["x_razon_conocimiento"], r["Coherencia_Objetivo"], r["regimen_coherencia"]),
+                         (16, "1.000000000000", "1.000000000000", "COHERENCIA_MAXIMA_EQUILIBRIO"))
+        self.assertEqual((r["R_H_reduccion_bits"], r["Razon_Asimetrica_LBCU_hB_sobre_hI"]), ("0.500000000000", "2.000000000000"))
+        self.assertEqual(r["prescripcion_determinista"]["extirpar_T_INE_en_W2"], [])
+        self.assertEqual(self.c(ENUNCIADO_16, modo="coherencia")["respuesta"]["sha256_acta_fractal"], r["sha256_acta_fractal"])
+
+    def test_b_x_un_tercio_coherencia_cautiva(self):
+        c = self.c("equilibrio x=1/3")
+        self.assertEqual((c["respuesta"]["regimen_coherencia"], c["decision"]),
+                         ("COHERENCIA_CAUTIVA_SESGO_MAYOR", "EXTRAPOLADO_CON_RESERVA_EXPRESA"))
+        self.assertTrue(c["respuesta"]["sesgo_supera_intuicion"])
+
+    def test_c_alpha_puro_es_la_raiz_espejo(self):
+        alpha = MOD.certificar_decimales(MOD.TheOmnikernel(decimales=60).semilla.alpha_puro, 50)
+        r = self.c(f"equilibrio x={alpha}")["respuesta"]
+        self.assertEqual((r["regimen_coherencia"], r["S_Sigma_residuo"], r["Razon_Asimetrica_LBCU_hB_sobre_hI"]),
+                         ("ESPEJISMO_RAIZ_ESPEJO_ALPHA_PURO", "0.000000000000", "0.500000000000"))
+        self.assertTrue(r["es_raiz_espejo_invertida"])
+
+    def test_d_decoherencia_y_prescripcion_exacta_en_W2(self):
+        c = self.c("coherencia: el sistema verifica y sella la coherencia del acto con ruido azar suerte consenso aparente quizas")
+        r = c["respuesta"]
+        self.assertLessEqual(r["tau_C"], 0)
+        self.assertEqual(r["regimen_coherencia"], "DECOHERENCIA_ENTROPICA_FRENADA")
+        self.assertEqual(r["Coherencia_Objetivo"], "0.000000000000")
+        self.assertEqual(r["prescripcion_determinista"], {
+            "extirpar_T_INE_en_W2": ["ruido", "azar", "suerte", "consenso", "aparente", "quizas"],
+            "anclas_o_podas_faltantes_para_x_igual_1": 16, "enlaces_T_REL_faltantes_si_sobrepoda": 0,
+            "reduccion_entropia_faltante_bits": "1.011278124459", "umbral_R_H_bits": "0.200000000000"})
+        self.assertEqual(self.c("coherencia: solo siete tokens no alcanzan aqui hoy")["decision"], "PUENTE_PEDIR_FALTANTE")
+
+    def test_e_frases_con_u1_y_phi0_no_son_calculo(self):
+        for q in ("El protocolo parte de u1 y llega a phi0 cuando la ventana reduce la entropia del sistema",
+                  "coherencia: Desde u1=1 k=0 el sistema deduce phi0 y verifica la coherencia sin ruido"):
+            self.assertNotEqual(self.c(q)["tipo"], "CALCULO", q)
+        for q in ("phi0", "phi0 alpha_puro n_top", "¿Cuánto vale phi0?", "valor de u1", "calcula phi0 y alpha_puro"):
+            self.assertEqual(self.c(q)["tipo"], "CALCULO", q)
+
+    def test_f_corpus_sin_formulas_estadisticas(self):
+        from interlocutor.lector_xlsx import PATRON_NO_DETERMINISTA, leer_xlsx
+        archivos = sorted(f for f in os.listdir(DIR_CORPUS) if f.endswith(".xlsx"))
+        self.assertEqual(archivos, ["Compendio_Matematico_Corpus_TCDS_Unificado-v8_2_determinista.xlsx"])
+        con_estadistica = 0
+        for f in archivos:
+            with open(os.path.join(DIR_CORPUS, f), "rb") as fh:
+                libro = leer_xlsx(fh.read())
+            if any(fo and PATRON_NO_DETERMINISTA.search(fo) for h in libro.values() for _, fo in (h.crudo(r) for r in dict.keys(h))):
+                con_estadistica += 1
+        self.assertEqual(con_estadistica, 0)
+
+    def test_g_evaluacion_base10_de_03_E11_y_deduccion_de_phi(self):
+        it = InterlocutorOmnikernel(MOD, [DIR_CORPUS])
+        h = it.responder("03!E11")["cuerpo_certificado"]["respuesta"][0]
+        self.assertEqual((h["valor_guardado"], h["formula"], h["origen_valor"]),
+                         (None, "=(E5+SQRT(E7+E6))/E6", "evaluado_base10_desde_formula"))
+        self.assertEqual(h["valor_evaluado_base10"], PHI_160)
+        ded = it.responder("¿Cómo se deduce φ?")["cuerpo_certificado"]
+        self.assertEqual(ded["tipo"], "DEDUCCION_XLSX")
+        self.assertFalse(any("(sin valor guardado en el archivo)" in x for x in ded["respuesta"]))
+        self.assertTrue(ded["respuesta"][0].startswith("03_Invariantes_y_Kappa_80d!E11 = " + PHI_160))
+
+    def test_g2_evaluador_veta_estadistica_conserva_v_y_detecta_ciclos(self):
+        from interlocutor.lector_xlsx import leer_xlsx
+        libro = leer_xlsx(xlsx_de_formulas([
+            ("A1", None, "2"), ("A2", None, "3"), ("A3", "AVERAGE(A1:A2)", None), ("A4", "A5+1", None),
+            ("A5", "A4+1", None), ("A6", "IF(A1>A2,\"mayor\",SQRT(A1)*SQRT(A1)+A2^2-MOD(7,A2))", None),
+            ("A7", "SUM(A1:A2)/COUNT(A1:A2)", None), ("A8", "ROUND(5/2,0)+INT(-1.5)+ABS(-1)", None)]))
+        h = libro["H"]
+        self.assertEqual((h["A1"][0], h.origen_valor("A1")), ("2", "valor_guardado"))
+        self.assertEqual((h["A3"][0], h.origen_valor("A3")), ("", "veto_formula_no_determinista"))
+        self.assertEqual(h["A4"][0], "")
+        self.assertTrue(h.origen_valor("A4").startswith("no_evaluable: ciclo"))
+        self.assertEqual((h["A6"][0], h["A7"][0], h["A8"][0]), ("10", "2.5", "1"))
+
+    def test_h_canon_ast_cero_riesgos_en_interlocutor(self):
+        for f in sorted(os.listdir(DIR_INTERLOCUTOR)):
+            if f.endswith(".py"):
+                with open(os.path.join(DIR_INTERLOCUTOR, f), encoding="utf-8") as fh:
+                    a = MOD.CanonAST.auditar_codigo(fh.read(), f)
+                self.assertEqual((a["total_riesgos_deriva"], a["es_limpio_base10"]), (0, True), f)
+
+    def test_i_trayectoria_y_codigo_python_reproducible(self):
+        self.c("coherencia: " + ENUNCIADO_16)
+        self.c("coherencia: el sistema verifica y sella la coherencia del acto con ruido azar suerte consenso aparente quizas")
+        tr = self.c("trayectoria coherencia")["respuesta"]
+        self.assertEqual(tr["n_puntos"], 2)
+        e = self.c("equilibrio x=1/3 como python")["entregable"]
+        self.assertEqual(e["auditoria_canon_ast"], {"total_riesgos_deriva": 0, "es_limpio_base10": True})
+        e = self.c("coherencia: " + ENUNCIADO_16 + " como python")["entregable"]
+        self.assertEqual(e["auditoria_canon_ast"]["total_riesgos_deriva"], 0)
+        self.assertIn("MotorCoherenciaInteractiva", e["contenido"])
+
+    def test_j_motor_igual_en_v1_y_v2(self):
+        from interlocutor.coherencia_interactiva import MotorCoherenciaInteractiva
+        m = MotorCoherenciaInteractiva(MOD)
+        self.assertEqual(m.es_v2, hasattr(MOD.TheOmnikernel(decimales=20), "coherencia"))
+        self.assertEqual(m.ejecutar_protocolo(ENUNCIADO_16)["sha256_acta_fractal"],
+                         "99750ebd860efdc1aae5c72e93b86bccfe7849ff06cbc0c3b817c0474cf4314f")
+
+    def test_k_herramienta_mcp_de_coherencia(self):
+        import servidor_mcp_caja_cerrada as srv
+        nombres = [t["name"] for t in srv.CATALOGO_HERRAMIENTAS_MCP]
+        self.assertEqual(len(nombres), 8)
+        self.assertIn("omnikernel_coherencia_interactiva", nombres)
+        self.assertEqual(srv.WHL_ADMITIDOS[srv.SHA256_WHL_V2], "the_omnikernel-2.0.0-py3-none-any.whl")

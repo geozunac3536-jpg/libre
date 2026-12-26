@@ -5,6 +5,7 @@ CSV, JSON o texto. Todo sale de plantillas fijas armadas con la operación y los
 no se redacta nada nuevo. El código generado se audita con CanonAST antes de entregarse.
 
 Se pide al final de la pregunta: «… como python», «… en csv», «… en json», «… en texto».
+«coherencia: … como python» y «equilibrio x=… como python» entregan el script de MotorCoherenciaInteractiva.
 """
 
 import csv
@@ -43,6 +44,8 @@ def codigo_python(operacion: str, entrada: Dict[str, Any], decimales: int) -> Op
         "",
     ]
     e = entrada
+    if operacion.startswith("coherencia."):
+        return codigo_python_coherencia(operacion, entrada)
     if operacion == "SemillaUnidad1.deducir":
         nombres = e.get("constantes")
         lista = repr(nombres) if nombres else "[f for f in ok.semilla.__dataclass_fields__]"
@@ -85,6 +88,41 @@ def codigo_python(operacion: str, entrada: Dict[str, Any], decimales: int) -> Op
                   "for k, v in d.a_dict(D).items():", "    print(k, '=', v)"]
     elif operacion == "TheOmnikernel.autodiagnostico_completo":
         cuerpo = ["import json", "print(json.dumps(ok.autodiagnostico_completo(), indent=2, ensure_ascii=False))"]
+    else:
+        return None
+    return "\n".join(cab + cuerpo) + "\n"
+
+
+def codigo_python_coherencia(operacion: str, entrada: Dict[str, Any]) -> Optional[str]:
+    """Script que reproduce «coherencia: …» o «equilibrio x=…» con MotorCoherenciaInteractiva (delega en
+    the_omnikernel v2 si está cargado; con v1 aplica el mismo protocolo con sus primitivas)."""
+    cab = [
+        "# Reproduce la evaluación de coherencia con the_omnikernel (v1.0.0 o v2.0.0) desde la raíz del repositorio libre",
+        "from decimal import Decimal",
+        "import json",
+        "import os",
+        "import sys",
+        "sys.path.insert(0, os.getcwd())",
+        "import the_omnikernel as mod",
+        "from interlocutor.coherencia_interactiva import MotorCoherenciaInteractiva",
+        "",
+        "motor = MotorCoherenciaInteractiva(mod, decimales_objetivo=160)",
+        "",
+    ]
+    if operacion == "coherencia.ejecutar_protocolo":
+        cuerpo = [f"texto = {json.dumps(entrada.get('texto_candidato', ''), ensure_ascii=False)}",
+                  f"origen = {json.dumps(entrada.get('texto_origen', ''), ensure_ascii=False)}",
+                  "acta = motor.ejecutar_protocolo(texto, texto_origen=origen)",
+                  "print(json.dumps(motor.resumen(acta), indent=2, ensure_ascii=False))"]
+    elif operacion == "coherencia.evaluar_equilibrio_intuicion_sesgo":
+        crudo = str(entrada.get("x", "1"))
+        if "/" in crudo:
+            a, b = crudo.split("/")
+            linea_x = ["motor._contexto()", f"x = {_d(a)} / {_d(b)}"]
+        else:
+            linea_x = [f"x = {_d(crudo)}"]
+        cuerpo = linea_x + [f"eq = motor.evaluar_equilibrio_intuicion_sesgo(x, tau_C={int(entrada.get('tau_C', 1))})",
+                            "print(json.dumps(eq, indent=2, ensure_ascii=False))"]
     else:
         return None
     return "\n".join(cab + cuerpo) + "\n"

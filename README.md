@@ -1,4 +1,4 @@
-# The Omnikernel — Conector Remoto MCP para Claude (Caja Cerrada v2.1)
+# The Omnikernel — Conector Remoto MCP para Claude (Caja Cerrada v2.4)
 
 Pasarela remota compatible con **Anthropic Model Context Protocol (MCP · Streamable HTTP)** diseñada para operar desde la nube sin depender del navegador móvil en segundo plano y sin exponer el código fuente interno de `the_omnikernel-1.0.0-py3-none-any.whl`.
 
@@ -30,6 +30,14 @@ La carpeta [`interlocutor/`](interlocutor/README.md) agrega un asistente determi
 Cita literal con su fuente (archivo · hoja · fila o celda) o calcula con la librería; si le falta algo, pide solo eso,
 y puede usar una URL pública como fuente externa marcada aparte. `EVetoGate` decide cada salida y cada turno queda
 sellado con SHA-256 y raíz de Merkle. En Claude aparece como `omnikernel_interlocutor` y `omnikernel_memoria`.
+
+**Coherencia interactiva (v2.4):** la octava herramienta MCP, `omnikernel_coherencia_interactiva`, evalúa un texto
+candidato con el Protocolo Fractal de tokens (R_H = H(W1) − H(W2) frente a u1/s5, equilibrio Intuición‑Sesgo,
+h(B)/h(I), Coherencia_Objetivo, régimen y prescripción determinista). Con `x` evalúa solo el equilibrio. Las
+instrucciones del conector piden a Claude pasar por ella cada síntesis o comparación que redacte sobre datos del marco
+antes de responder. Funciona hoy con `the_omnikernel` v1.0.0 y delega en `the_omnikernel.coherencia` cuando la bóveda
+trae v2.0.0 (`SHA-256 a8efd7135558148168eddb68766724151977cc4dbc9c38cb2212486cf6736ea1`); el conector y
+`herramientas/rehacer_llaves_colab.py` admiten las dos huellas.
 
 Secret opcional: `OMNIKERNEL_MEMORIA_KEY` (llave de la memoria; si no existe, se usa `OMNIKERNEL_VAULT_KEY`).
 
@@ -99,6 +107,9 @@ En la dirección del servidor, `/sesion` abre la sesión. Pide tu `OMNIKERNEL_MC
   `.json` como fuente de esa pregunta. Los `.py` además se auditan con `CanonAST`. El texto del `.pdf` se extrae en
   tu navegador con pdf.js.
 - **En vivo:** cada 3 segundos muestra los turnos que llegan por otros canales, por ejemplo Claude por MCP.
+- **Modo Consulta / Coherencia:** junto al botón Enviar. En Coherencia el texto va a `POST /api/coherencia` (misma
+  sesión) y la banda de estado muestra Intuición I, Sesgo B, R_H (bits), h(B)/h(I), Coherencia, Régimen y la
+  prescripción. `equilibrio x=1/3 tau=1` en ese modo evalúa solo el equilibrio.
 
 Para la página del repositorio en GitHub Pages: **Settings → Pages → Branch `main`, carpeta `/docs`**. Ahí,
 `docs/index.html` muestra si el servidor está en línea y abre la sesión. No guarda ninguna llave.

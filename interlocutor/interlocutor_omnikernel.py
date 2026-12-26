@@ -75,7 +75,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 DIR_AQUI = os.path.dirname(os.path.abspath(__file__))
 DIR_REPO = os.path.dirname(DIR_AQUI)
-VERSION_INTERLOCUTOR = "1.3.0"
+VERSION_INTERLOCUTOR = "1.4.0"
 DECIMALES_POR_OMISION = 80
 DECIMALES_MAXIMOS = 600
 Z_MAXIMO = 400
@@ -281,6 +281,31 @@ def fragmentos_de_xlsx(datos: bytes, nombre: str, nivel: str) -> List[Dict[str, 
     return frags
 
 
+def normalizar_clave_invariante(item: str) -> str:
+    """La misma normalización de EscudoDocumental.normalizar_clave (v1.0.0), para cuando el núcleo cargado
+    (v2.0.0) no la expone: minúsculas, sin espacios, «$» ni comas, y «art.»/«artículo» → «articulo»."""
+    return re.sub(r"[\s$,]", "", item.lower()).replace("art.", "articulo").replace("artículo", "articulo")
+
+
+PALABRAS_PETICION_CONSTANTE = frozenset({"calcula", "calcular", "calculame", "valor", "de", "el", "la", "los", "las",
+                                         "cuanto", "vale", "valen", "y", "e", "dame", "muestra", "constante", "constantes"})
+
+
+def pide_constantes(pl: str, nombres_semilla: List[str]) -> bool:
+    """La búsqueda suelta de constantes de la semilla solo responde cuando la pregunta pide esas constantes:
+    todos sus términos significativos son nombres de constantes, o el nombre va precedido de «calcula»,
+    «valor de» o «cuanto vale». Una frase larga o una evaluación de coherencia no se toma como cálculo."""
+    if re.match(r"\s*coherencia\s*:", pl):
+        return False
+    nombres = {n.lower() for n in nombres_semilla}
+    piezas = [w for w in re.findall(r"[a-z0-9_]+", pl) if not re.fullmatch(r"\d+", w)]
+    significativos = [w for w in piezas if w not in VACIAS_NORMALIZADAS and w not in PALABRAS_PETICION_CONSTANTE]
+    if significativos and all(w in nombres for w in significativos) and len(piezas) <= 12:
+        return True
+    alterna = "|".join(re.escape(n) for n in sorted(nombres, key=len, reverse=True))
+    return bool(re.search(r"\b(?:calcul\w*|valor\s+de|cuanto\s+vale[n]?)\s+(?:(?:el|la|los|las)\s+)?(?:" + alterna + r")(?![a-z0-9_])", pl))
+
+
 class EscudoInvariantes:
     """Puente a EscudoDocumental para decidir si una fila sin palabras (solo cifras) vale como fragmento."""
     escudo: Any = None
@@ -386,10 +411,10 @@ class InterlocutorOmnikernel:
         return self.ok.certificar_decimales(valor, decimales)
 
     # ---------- compuerta y sello
-    def _compuerta(self, ident: str, Q: Decimal, Sigma: Decimal, tau: int, origen: str, candidato: str,
+    def _compuerta(self, ident: str, Q: Decimal, Sigma: Decimal, tau_c: int, origen: str, candidato: str,
                    faltantes: Optional[List[str]], decimales: int) -> Dict[str, Any]:
         k = self.kernel(decimales)
-        return k.eveto.juzgar(ident, Q, Sigma, tau, origen, candidato, faltantes).a_dict()
+        return k.eveto.juzgar(ident, Q, Sigma, tau_c, origen, candidato, faltantes).a_dict()
 
     def _sellar(self, cuerpo: Dict[str, Any]) -> Dict[str, Any]:
         sf = self.ok.SelloForense
@@ -399,7 +424,7 @@ class InterlocutorOmnikernel:
             base = cuerpo.get("operacion") or cuerpo.get("tipo", "resultado")
             if formato == "python":
                 codigo = codigo_python(cuerpo["operacion"], cuerpo.get("entrada", {}), cuerpo["decimales"]) \
-                    if cuerpo.get("tipo") == "CALCULO" else None
+                    if cuerpo.get("tipo") in ("CALCULO", "COHERENCIA_INTERACTIVA") and cuerpo.get("operacion") else None
                 if codigo:
                     aud = self.ok.CanonAST.auditar_codigo(codigo, "reproducir.py")
                     cuerpo["entregable"] = {"formato": "python", "nombre": "reproducir_" + re.sub(r"[^A-Za-z0-9]+", "_", base).strip("_").lower() + ".py",
@@ -407,7 +432,7 @@ class InterlocutorOmnikernel:
                                             "auditoria_canon_ast": {"total_riesgos_deriva": aud["total_riesgos_deriva"],
                                                                     "es_limpio_base10": aud["es_limpio_base10"]}}
                 else:
-                    cuerpo["entregable"] = {"formato": "python", "nota": "Solo los cálculos de la librería tienen código; pide csv, json o texto."}
+                    cuerpo["entregable"] = {"formato": "python", "nota": "Solo los cálculos de la librería y las evaluaciones de coherencia o equilibrio tienen código; pide csv, json o texto."}
             else:
                 cuerpo["entregable"] = entregable(formato, cuerpo["respuesta"], base)
         if getattr(self, "_contexto", None):
@@ -530,7 +555,7 @@ class InterlocutorOmnikernel:
                     "resultado": {n: self.cert(getattr(s, n), decimales) for n in nombres_semilla}}
 
         pedidas = [n for n in nombres_semilla if re.search(r"(?<![a-z0-9_])" + re.escape(n.lower()) + r"(?![a-z0-9_])", pl)]
-        if pedidas:
+        if pedidas and pide_constantes(pl, nombres_semilla):
             return {"operacion": "SemillaUnidad1.deducir", "entrada": {"constantes": pedidas},
                     "resultado": {n: self.cert(getattr(s, n), decimales) for n in pedidas}}
 
@@ -560,6 +585,68 @@ class InterlocutorOmnikernel:
         return None
 
     # ---------- celdas exactas de un .xlsx de la memoria
+    # ---------- coherencia interactiva
+    def motor_coherencia(self) -> Any:
+        if getattr(self, "_motor_coherencia", None) is None:
+            from .coherencia_interactiva import MotorCoherenciaInteractiva
+            self._motor_coherencia = MotorCoherenciaInteractiva(self.ok)
+        return self._motor_coherencia
+
+    def _coherencia(self, pregunta: str, texto_origen: str, base: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """«coherencia: <texto>» · «equilibrio x=<numero> [tau=<-1|0|1>]» · «trayectoria coherencia»."""
+        m_coh = re.match(r"\s*coherencia\s*:\s*(.*)$", pregunta, re.IGNORECASE | re.DOTALL)
+        m_eq = re.match(r"\s*equilibrio\s+x\s*=\s*(" + PATRON_NUM + r"(?:\s*/\s*" + PATRON_NUM + r")?)"
+                        r"(?:\s+tau(?:_c)?\s*=\s*([+-]?\d+))?\s*$", pregunta, re.IGNORECASE)
+        m_tr = re.match(r"\s*trayectoria\s+(?:de\s+)?coherencia\s*$", pregunta, re.IGNORECASE)
+        if not (m_coh or m_eq or m_tr or re.match(r"\s*equilibrio\b", pregunta, re.IGNORECASE)):
+            return None
+        motor = self.motor_coherencia()
+        base = {**base, "tipo": "COHERENCIA_INTERACTIVA", "motor": "the_omnikernel v2 · coherencia" if motor.es_v2
+                else "the_omnikernel v1 · MotorCoherenciaInteractiva"}
+        sin_dato = {"decision": "PUENTE_PEDIR_FALTANTE", "respuesta": None}
+        if m_coh:
+            texto = m_coh.group(1).strip()
+            n = len(motor.particionar_en_tokens(texto))
+            if n < 8:
+                return self._sellar({**base, **sin_dato, "operacion": "coherencia.ejecutar_protocolo",
+                                     "solicitar_unicamente": [f"texto candidato con al menos 8 tokens (tiene {n})"]})
+            acta = motor.ejecutar_protocolo(texto, texto_origen=texto_origen)
+            res = motor.resumen(acta)
+            return self._sellar({**base, "operacion": "coherencia.ejecutar_protocolo", "decision": acta["veredicto_eveto"],
+                                 "entrada": {"texto_candidato": texto, "texto_origen": texto_origen},
+                                 "respuesta": res, "tokens": [[t["token"], t["clase"], t["ventana"]] for t in acta["tokens"]]})
+        if m_eq:
+            crudo = m_eq.group(1).replace(" ", "")
+            if "/" in crudo:
+                a, b = crudo.split("/")
+                if Decimal(b) == 0:
+                    return self._sellar({**base, **sin_dato, "operacion": "coherencia.evaluar_equilibrio_intuicion_sesgo",
+                                         "solicitar_unicamente": ["x con denominador distinto de cero"]})
+                motor._contexto()
+                x_val = Decimal(a) / Decimal(b)
+            else:
+                x_val = Decimal(crudo)
+            tau_c = int(m_eq.group(2)) if m_eq.group(2) is not None else 1
+            if tau_c not in (-1, 0, 1):
+                return self._sellar({**base, **sin_dato, "operacion": "coherencia.evaluar_equilibrio_intuicion_sesgo",
+                                     "solicitar_unicamente": ["tau con valor -1, 0 o 1"]})
+            eq = motor.evaluar_equilibrio_intuicion_sesgo(x_val, tau_C=tau_c, texto_origen=texto_origen,
+                                                          texto_candidato=pregunta)
+            return self._sellar({**base, "operacion": "coherencia.evaluar_equilibrio_intuicion_sesgo",
+                                 "decision": eq["veredicto_eveto"], "entrada": {"x": crudo, "tau_C": tau_c},
+                                 "respuesta": eq})
+        if m_tr:
+            puntos = [b for b in self.bitacora if b.get("Coherencia_Objetivo") is not None]
+            if not puntos:
+                return self._sellar({**base, **sin_dato, "operacion": "coherencia.trayectoria",
+                                     "solicitar_unicamente": ["al menos una evaluación «coherencia: <texto>» en esta conversación"]})
+            tr = motor.trayectoria([b["Coherencia_Objetivo"] for b in puntos], [b["R_H_reduccion_bits"] for b in puntos])
+            tr["turnos"] = [b["turno"] for b in puntos]
+            return self._sellar({**base, "operacion": "coherencia.trayectoria", "decision": "RESPUESTA_DEMOSTRADA",
+                                 "respuesta": tr})
+        return self._sellar({**base, **sin_dato, "operacion": "coherencia.evaluar_equilibrio_intuicion_sesgo",
+                             "solicitar_unicamente": ["x=<numero> (y opcional tau=<-1|0|1>)"]})
+
     def _celdas(self, pregunta: str) -> Optional[Dict[str, Any]]:
         refs = re.findall(r"(?:'([^']+)'|([A-Za-z0-9_.\-]+))!\$?([A-Z]{1,3})\$?(\d+)", pregunta)
         if not refs or not self.libros:
@@ -571,9 +658,17 @@ class InterlocutorOmnikernel:
             for nombre, sha, libro, nivel in self.libros:
                 hojas = [h for h in libro if h == token] or [h for h in libro if h.startswith(token + "_")]
                 if len(hojas) == 1:
-                    valor, formula = libro[hojas[0]].get(ref, ("", None))
-                    halladas.append({"archivo": nombre, "sha256_archivo": sha, "nivel_fuente": nivel, "hoja": hojas[0], "celda": ref,
-                                     "valor_guardado": valor if valor != "" else None, "formula": formula})
+                    hoja_x = libro[hojas[0]]
+                    crudo = hoja_x.crudo(ref) if hasattr(hoja_x, "crudo") and ref in hoja_x else hoja_x.get(ref, ("", None))
+                    valor, formula = hoja_x.get(ref, ("", None))
+                    fila_c = {"archivo": nombre, "sha256_archivo": sha, "nivel_fuente": nivel, "hoja": hojas[0], "celda": ref,
+                              "valor_guardado": crudo[0] if crudo[0] != "" else None, "formula": formula}
+                    origen = hoja_x.origen_valor(ref) if hasattr(hoja_x, "origen_valor") and ref in hoja_x else None
+                    if origen:
+                        fila_c["origen_valor"] = origen
+                    if crudo[0] == "" and valor != "":
+                        fila_c["valor_evaluado_base10"] = valor
+                    halladas.append(fila_c)
                     encontrada = True
             if not encontrada:
                 faltan.append(f"{token}!{ref}")
@@ -583,7 +678,7 @@ class InterlocutorOmnikernel:
     def _consulta(self, pregunta: str, frags: List[Dict[str, Any]]) -> Dict[str, Any]:
         tq = terminos(pregunta, es_pregunta=True)
         iq = self.ok.EscudoDocumental.extraer_invariantes(pregunta)
-        norm = self.ok.EscudoDocumental.normalizar_clave
+        norm = getattr(self.ok.EscudoDocumental, "normalizar_clave", normalizar_clave_invariante)
         mejor = None
         for idx, f in enumerate(frags):
             texto_f = texto_de_seccion(frags, f)
@@ -613,11 +708,14 @@ class InterlocutorOmnikernel:
     # ---------- turno
     def responder(self, pregunta: str, texto_fuente: Optional[str] = None,
                   decimales: int = DECIMALES_POR_OMISION, url: Optional[str] = None,
-                  canal: str = "local", nombre_fuente: Optional[str] = None) -> Dict[str, Any]:
-        """Un turno completo; queda en la bitácora (las últimas BITACORA_MAXIMA) con su canal."""
+                  canal: str = "local", nombre_fuente: Optional[str] = None, modo: str = "consulta") -> Dict[str, Any]:
+        """Un turno completo; queda en la bitácora (las últimas BITACORA_MAXIMA) con su canal.
+        modo="coherencia" evalúa la pregunta como texto candidato del Protocolo de Coherencia."""
         self._nombre_fuente = nombre_fuente or "texto_fuente"
         from .entregables import separar_formato
         pregunta, self._formato = separar_formato((pregunta or "").strip())
+        if (modo or "").strip().lower() == "coherencia" and not re.match(r"\s*(coherencia\s*:|equilibrio\b|trayectoria\s+coherencia\b)", pregunta, re.IGNORECASE):
+            pregunta = "coherencia: " + pregunta
         self._contexto = None
         if not texto_fuente and not url and self._ultimo and es_seguimiento(pregunta):
             resuelta, regla = self._resolver_seguimiento(pregunta)
@@ -637,6 +735,11 @@ class InterlocutorOmnikernel:
             "cita": c.get("cita"), "nivel_fuente": c.get("nivel_fuente"),
             "hoja_merkle_sha256": acta["hoja_merkle_sha256"], "raiz_merkle_conversacion": acta["raiz_merkle_conversacion"],
         })
+        if c.get("tipo") == "COHERENCIA_INTERACTIVA" and isinstance(c.get("respuesta"), dict) \
+                and "R_H_reduccion_bits" in c["respuesta"]:
+            r = c["respuesta"]
+            self.bitacora[-1]["Coherencia_Objetivo"] = r.get("Coherencia_Objetivo")
+            self.bitacora[-1]["R_H_reduccion_bits"] = r.get("R_H_reduccion_bits")
         del self.bitacora[:-BITACORA_MAXIMA]
         return acta
 
@@ -737,6 +840,12 @@ class InterlocutorOmnikernel:
         if pregunta.lower() in ("ayuda", "help", "?"):
             return self._sellar({**base, "tipo": "AYUDA", "decision": "RESPUESTA_DEMOSTRADA", "respuesta": AYUDA})
 
+        # COHERENCIA_INTERACTIVA: antes de cualquier cálculo o consulta
+        if not url:
+            coh = self._coherencia(pregunta, texto_fuente or "", base)
+            if coh is not None:
+                return coh
+
         # 0) deducción escrita en los .xlsx (cadena de fórmulas)
         if not texto_fuente and not url:
             ded = self._deduccion(pregunta)
@@ -751,7 +860,8 @@ class InterlocutorOmnikernel:
                           "respuesta": ded["lineas"], "nivel_fuente": ded["nivel"], "celda_inicial": [ded["hoja"], ded["ref"]],
                           "cita": f"{ded['archivo']} · {ded['hoja']}!{ded['ref']}", "sha256_archivo": ded["sha256"],
                           "celdas_recorridas": ded["celdas"],
-                          "nota": "Cadena literal del libro: valor guardado, fórmula y rótulo de cada celda; no se recalcula."}
+                          "nota": "Cadena literal del libro: valor (guardado, o evaluado en Base-10 si la celda no guarda valor), "
+                                  "fórmula y rótulo de cada celda."}
                 if ded.get("otras_candidatas"):
                     cuerpo["otras_filas_candidatas"] = [f"cadena de {x}" for x in ded["otras_candidatas"]]
                 if ded["continua_desde"]:
@@ -763,13 +873,14 @@ class InterlocutorOmnikernel:
             cel = self._celdas(pregunta)
             if cel is not None:
                 texto = json.dumps(cel["halladas"], ensure_ascii=False, sort_keys=True)
-                tau = -1 if cel["faltan"] else 1
-                ver = self._compuerta("CELDA", Decimal(1), Decimal(1), tau, texto, texto, cel["faltan"] or None, decimales)
+                tau_c = -1 if cel["faltan"] else 1
+                ver = self._compuerta("CELDA", Decimal(1), Decimal(1), tau_c, texto, texto, cel["faltan"] or None, decimales)
                 niveles = sorted({h["nivel_fuente"] for h in cel["halladas"]})
                 cuerpo = {**base, "tipo": "CELDA_XLSX", "nivel_fuente": " + ".join(niveles) or None, "decision": ver["decision"],
                           "veredicto": ver, "respuesta": cel["halladas"] or None,
                           "cita": " · ".join(f"{h['archivo']} · {h['hoja']}!{h['celda']}" for h in cel["halladas"]) or None,
-                          "nota": "Valor tal como está guardado en el archivo; las fórmulas no se recalculan."}
+                          "nota": "Valor tal como está guardado en el archivo; si la celda tiene fórmula y ningún valor guardado, "
+                                  "se evalúa en Base-10 y lo declara origen_valor."}
                 if cel["faltan"]:
                     cuerpo["solicitar_unicamente"] = cel["faltan"]
                 return self._sellar(cuerpo)
@@ -811,17 +922,17 @@ class InterlocutorOmnikernel:
         nq, ni = len(c["terminos_pregunta"]), len(c["invariantes_pregunta"])
         sigma = (Decimal(len(c["comunes"])) / Decimal(nq)) if nq else Decimal(0)
         q = (Decimal(len(c["invariantes_ok"])) / Decimal(ni)) if ni else Decimal(1)
-        tau = 1 if c["comunes"] else (-1 if nq else 0)
-        if tau == -1:
+        tau_c = 1 if c["comunes"] else (-1 if nq else 0)
+        if tau_c == -1:
             sigma = Decimal(1)  # sin respaldo: se retiene y se pide la fuente (no se anula phi_norm)
         faltan = [w for r, w in c["terminos_pregunta"] if (r, w) not in c["comunes"]] + \
                  [x for x in c["invariantes_pregunta"] if x not in c["invariantes_ok"]]
         f = c["fragmento"] if c["comunes"] else None
         origen = c["texto"] if f else ""
-        ver = self._compuerta("CONSULTA", q, sigma, tau, origen, origen, faltan or None, decimales)
+        ver = self._compuerta("CONSULTA", q, sigma, tau_c, origen, origen, faltan or None, decimales)
         cuerpo = {**base, "tipo": "CONSULTA_DOCUMENTAL", "decision": ver["decision"], "veredicto": ver,
                   "reglas": {"Sigma": f"{len(c['comunes'])}/{nq}", "Q": f"{len(c['invariantes_ok'])}/{ni}" if ni else "1 (sin invariantes)",
-                             "tau_C": tau, "terminos_pregunta": [w for _, w in c["terminos_pregunta"]],
+                             "tau_C": tau_c, "terminos_pregunta": [w for _, w in c["terminos_pregunta"]],
                              "terminos_hallados": [w for _, w in c["comunes"]]},
                   "fragmentos_consultados": len(frags)}
         if externa:
@@ -840,7 +951,7 @@ class InterlocutorOmnikernel:
         elif ver["decision"] == "PUENTE_PEDIR_FALTANTE":
             cuerpo["respuesta"] = None
             cuerpo["solicitar_unicamente"] = faltan
-            if tau == -1:
+            if tau_c == -1:
                 cuerpo["como_aportar"] = "Un dato, un texto, un archivo .xlsx/.txt para la memoria o una URL con la fuente."
         else:
             cuerpo["respuesta"] = None
@@ -859,7 +970,8 @@ AYUDA = (
     "Fuente externa para una pregunta: parámetro url. Para la memoria: agregar .xlsx, .txt/.md, texto o URL. "
     "Deducción escrita en tus .xlsx: '¿cómo se deduce φ?' o 'cadena de 03!E11'. Seguimiento: '¿y E12?', "
     "'¿y en la hoja 16?', '¿y su fórmula?', '¿y con z=2?'. Entregables: termina con 'como python', 'en csv', "
-    "'en json' o 'en texto'."
+    "'en json' o 'en texto'. Coherencia interactiva: 'coherencia: <texto de 8 o más tokens>' (o modo=\"coherencia\") · "
+    "'equilibrio x=1/3 tau=1' · 'trayectoria coherencia'; también admiten 'como python'."
 )
 
 

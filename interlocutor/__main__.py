@@ -61,6 +61,8 @@ def main() -> None:
     p.add_argument("--pregunta", type=str, default="")
     p.add_argument("--url", type=str, default="", help="Fuente externa para la pregunta (no se guarda).")
     p.add_argument("--json", action="store_true", help="Muestra el acta sellada completa.")
+    p.add_argument("--modo", choices=["consulta", "coherencia"], default="consulta",
+                   help="coherencia: cada pregunta se evalúa como texto candidato del Protocolo de Coherencia.")
     a = p.parse_args()
 
     it = crear_interlocutor(a.corpus, a.memoria_ruta)
@@ -79,7 +81,7 @@ def main() -> None:
     if a.memoria:
         print(json.dumps(it.memoria.listar(), indent=2, ensure_ascii=False))
     if a.pregunta:
-        mostrar(it.responder(a.pregunta, decimales=a.decimales, url=a.url or None), a.json)
+        mostrar(it.responder(a.pregunta, decimales=a.decimales, url=a.url or None, modo=a.modo), a.json)
         return
     if a.agregar or a.agregar_url or a.quitar or a.memoria:
         return
@@ -89,7 +91,7 @@ def main() -> None:
         if linea.lower() in ("salir", "exit", "quit"):
             break
         if linea:
-            mostrar(it.responder(linea, decimales=a.decimales), a.json)
+            mostrar(it.responder(linea, decimales=a.decimales, modo=a.modo), a.json)
 
 
 if __name__ == "__main__":

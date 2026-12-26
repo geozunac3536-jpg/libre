@@ -15,7 +15,7 @@ aparece como dos herramientas: `omnikernel_interlocutor` y `omnikernel_memoria`.
 | Un cálculo (una operación por pregunta): `phi0`, `constantes`, `A*(Z=26)`, `h(LI=0.5)`, `H(LI=0.5)`, `fragilidad(LI=0.5)`, `pliegue z=1.5`, `radial x=2`, `poligono N=360`, `lbcu Q=0.5 Sigma=0.8 tau=1` (con `kappa`, `kappa_dinamica` y `verificar`), `forma x=0.5`, `derivada x=0.5`, `nivel x=0.5`, `velocidad maxima`, `tanh x=2`, `pow base=2 exp=0.5`, `malla (0.5, 0.5, 0.25); (1, 1, 0.5)`, `autodiagnostico` | El valor que da la librería, con `certificar_decimales` (10 a 600 decimales; 80 por omisión) |
 | Una pregunta con `url` | El fragmento literal de esa página o `.xlsx` público, marcado **FUENTE EXTERNA**, con URL y SHA-256 |
 
-| `¿cómo se deduce φ?` · `cadena de 03!E11` | La cadena de deducción **escrita en tus .xlsx**: la celda, su fórmula, y hacia atrás cada celda de la que depende, con su valor guardado y su rótulo. No se recalcula ni se agrega ningún paso. Si sigue, dice desde qué celda pedir la continuación, y lista otras filas candidatas |
+| `¿cómo se deduce φ?` · `cadena de 03!E11` | La cadena de deducción **escrita en tus .xlsx**: la celda, su fórmula, y hacia atrás cada celda de la que depende, con su valor (guardado, o evaluado en Base-10 si la celda no guarda valor) y su rótulo. No se agrega ningún paso. Si sigue, dice desde qué celda pedir la continuación, y lista otras filas candidatas |
 | Seguimiento: `¿y E12?` · `¿y en la hoja 16?` · `¿y su fórmula?` · `¿y con z=2?` · `¿y dónde termina?` | Usa la pregunta anterior con una regla explícita (misma hoja, misma celda, mismo cálculo con el parámetro nuevo, o términos anteriores más los nuevos) y lo dice en `contexto` |
 | `… como python` · `… en csv` · `… en json` · `… en texto` | El entregable descargable. `como python` da un script que reproduce el cálculo con the_omnikernel (auditado con `CanonAST`) |
 
@@ -44,9 +44,16 @@ la hora: la misma pregunta con la misma memoria da siempre la misma hoja.
 **Carpeta del repositorio `interlocutor/corpus/`:** ahí puedes poner `.xlsx`, `.txt` y `.md` con un commit. Se leen al
 arrancar el servidor, después de la memoria, y se citan como `PRIMARIA_REPOSITORIO` (con consulta de celdas en los
 `.xlsx`). El repositorio es público: pon ahí solo lo que ya sea público. Lo privado va en la memoria cifrada.
-Trae los dos Compendios v8.2 publicados en Zenodo (10.5281/zenodo.25174828): el original (SHA-256
-`e927a396f918cde1d5ecb09b31af1d62fe87fc10ff07805f29abef3e89bb48e7`) y el determinista (SHA-256
-`407ab85ce39ba193a9073a9cf24567340768a1408684a0d15bc346927f85e663`).
+Trae el Compendio v8.2 determinista publicado en Zenodo (10.5281/zenodo.25174828), SHA-256
+`407ab85ce39ba193a9073a9cf24567340768a1408684a0d15bc346927f85e663`, sin fórmulas estadísticas.
+
+**Valores de las celdas:** el valor guardado (`<v>`) se cita intacto (`origen_valor: valor_guardado`). Si una celda
+tiene fórmula y ningún valor guardado, `lector_xlsx` la evalúa al leerla en Base-10 (`Decimal`, `ROUND_HALF_EVEN`,
+160 cifras, con caché y detección de ciclos) y la cita como `evaluado_base10_desde_formula`. Admite `+ − * / ^ &`,
+comparadores, referencias de la misma hoja o de otra (`Hoja!E11`, `'Hoja'!$E$11`), rangos `A1:B5` y SQRT, LN, EXP,
+ABS, MIN, MAX, SUM, COUNT, COUNTA, INT, FLOOR, ROUND, IF, AND, OR (además MOD, LOG10, COUNTIF, INDEX y NOT, que usa
+el Compendio). Una fórmula con AVERAGE, MEDIAN, STDEV, VAR, RAND o PI no se evalúa: queda
+`veto_formula_no_determinista`.
 
 ## Reglas (enteros y Decimal; sin azar ni estadística)
 
@@ -60,7 +67,7 @@ Trae los dos Compendios v8.2 publicados en Zenodo (10.5281/zenodo.25174828): el 
   (1 si no trae). **tau_C** = 1 con al menos un término en común.
 - **Sin respaldo** (ningún término en ninguna fuente) o **cálculo sin parámetros**: tau_C = −1 → la compuerta retiene
   y pide lo que falta.
-- **Cálculo de la librería:** Q = Sigma = 1, tau_C = 1. **Celda de un .xlsx:** valor guardado; no se recalculan fórmulas.
+- **Cálculo de la librería:** Q = Sigma = 1, tau_C = 1. **Celda de un .xlsx:** valor guardado; si no lo hay, el evaluado en Base-10 desde su fórmula (`origen_valor`).
 
 **Neutralidad:** el interlocutor no añade juicios propios; su texto fijo son etiquetas y la lista de lo que falta.
 Lo que cita es lo que dice tu memoria, con la fuente a la vista.
@@ -87,6 +94,29 @@ la misma memoria con la misma llave da el mismo archivo. El archivo no guarda en
 entradas. Si la bóveda existe pero la llave no la abre, el interlocutor arranca con la memoria vacía y **no la
 sobrescribe**. Sin llave, la memoria vive solo en RAM.
 
+## Coherencia interactiva
+
+`coherencia_interactiva.py` (`MotorCoherenciaInteractiva`) aplica el Protocolo Fractal de tokens a un texto candidato:
+1 token = u1, N ≥ 8; clases T_INV (cajón 1), T_POD (2), T_REL (3) y T_INE (4); bisección W1/W2 en N//2; entropía de
+Shannon sobre los 4 cajones; R_H = H(W1) − H(W2) frente a u1/s5 = 0.20; tau_c ∈ {1, 0, −1}; x = n_gob/n_lib;
+I = Sigma_r y B = Q_r de y² − x·y − x = 0; h(B)/h(I); Coherencia_Objetivo y uno de 9 regímenes; veredicto de EVetoGate
+y sello SHA-256 del acta. Con `the_omnikernel` v2.0.0 delega en `kernel.coherencia`; con v1.0.0 hace lo mismo con
+`kernel.semilla`, `kernel.perfil`, `kernel.lbcu`, `kernel.eveto` y `SelloForense` (la misma acta, el mismo SHA-256).
+Además entrega `prescripcion_determinista`: los T_INE de W2 a extirpar, las anclas o podas que faltan para x = 1, los
+enlaces T_REL que faltan si hay sobrepoda y los bits de R_H que faltan para el umbral.
+
+Comandos del interlocutor (en cualquier canal):
+
+| Comando | Qué hace |
+|---|---|
+| `coherencia: <texto de 8 o más tokens>` (o `modo="coherencia"`) | Protocolo completo, sellado en la raíz de Merkle; `texto_fuente` es el texto de origen |
+| `equilibrio x=<numero o a/b> [tau=<-1\|0\|1>]` | Solo el equilibrio Intuición‑Sesgo |
+| `trayectoria coherencia` | `MotorVentanaEdge` sobre la historia de Coherencia_Objetivo y R_H de esta conversación |
+| `… como python` | Script que reproduce `coherencia:` o `equilibrio`, auditado con CanonAST (0 riesgos) |
+
+En Claude: `omnikernel_coherencia_interactiva` (texto_candidato, texto_origen, x, tau_C). En la sesión web: el
+selector Consulta / Coherencia y `POST /api/coherencia`.
+
 ## Página de sesión
 
 `/sesion` en el servidor: acceso con `OMNIKERNEL_MCP_TOKEN`, caja de ingesta `.xlsx` y chat con adjuntos `.pdf`,
@@ -100,6 +130,7 @@ python3 -m interlocutor                                     # conversación
 python3 -m interlocutor --pregunta "03!F11"
 python3 -m interlocutor --pregunta "phi0" --decimales 200 --json
 python3 -m interlocutor --pregunta "…" --url https://…
+python3 -m interlocutor --modo coherencia --pregunta "Desde u1=1 k=0 sin muletas …"
 python3 -m unittest interlocutor.pruebas_interlocutor -v    # pruebas
 ```
 
